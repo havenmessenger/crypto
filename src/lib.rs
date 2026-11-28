@@ -3,6 +3,7 @@
 // A standalone answer to "what is the cryptography?" with nothing app-specific: no
 // `flutter_rust_bridge` dependency, no FRB macros, no app-binding types. See Cargo.toml's
 // header for the same invariant restated at the manifest level.
+pub mod credential;
 pub mod crypto;
 mod hpke_provider;
 pub mod identity;

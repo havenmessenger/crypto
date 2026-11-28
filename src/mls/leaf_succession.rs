@@ -7,12 +7,12 @@
 //! so without this check a member could rename its leaf to any identity, and every lookup of a member by its credential
 //! (a removal by name included) would then find the wrong leaf or none.
 //!
-//! The successor rule here: the leaf before carries a Basic credential, and the new leaf carries a Basic credential
-//! with the same identity bytes. Anything else refuses the Commit before it is merged, so the caller's state stays as it
-//! was.
+//! The successor rule is [`crate::credential::is_valid_fleet_successor`], read with each leaf's signature key: two
+//! Basic credentials with the same identity bytes, or, with the `did-webvh` feature, two `did_webvh` credentials of the
+//! same member whose `mimi:` URI is named for the first time or kept. Anything else refuses the Commit before it is
+//! merged, so the caller's state stays as it was.
 
-use openmls::credentials::Credential;
-use openmls::prelude::{CredentialType, LeafNodeIndex, MlsGroup, Sender, StagedCommit};
+use openmls::prelude::{LeafNode, LeafNodeIndex, MlsGroup, Sender, StagedCommit};
 
 use crate::mls::commit_refusal::CommitRefusal;
 
@@ -20,16 +20,16 @@ use crate::mls::commit_refusal::CommitRefusal;
 pub const LEAF_IDENTITY_CHANGED: &str =
     "a member's new leaf names another credential identity than the leaf it replaces";
 
-/// The identity a credential names: its bytes, for a Basic credential, and none for any other.
-fn identity(credential: &Credential) -> Option<&[u8]> {
-    (credential.credential_type() == CredentialType::Basic).then(|| credential.serialized_content())
-}
-
-/// Whether `new` may replace the credential of the leaf at `leaf` in `group`: the leaf is in the group, its credential
-/// names an identity, and `new` names the same one.
-fn is_successor(group: &MlsGroup, leaf: LeafNodeIndex, new: &Credential) -> bool {
+/// Whether `new` may replace the leaf at `leaf` in `group`: the leaf is in the group, and `new`'s credential, read with
+/// `new`'s signature key, is a valid successor of that leaf's credential, read with that leaf's signature key.
+fn is_successor(group: &MlsGroup, leaf: LeafNodeIndex, new: &LeafNode) -> bool {
     group.member_at(leaf).is_some_and(|member| {
-        identity(&member.credential).is_some_and(|before| identity(new) == Some(before))
+        crate::credential::is_valid_fleet_successor(
+            &member.credential,
+            &member.signature_key,
+            new.credential(),
+            new.signature_key().as_slice(),
+        )
     })
 }
 
@@ -42,7 +42,7 @@ pub fn require_leaf_identity_kept(
     committer: LeafNodeIndex,
 ) -> Result<(), CommitRefusal> {
     if let Some(leaf) = staged.update_path_leaf_node() {
-        if !is_successor(group, committer, leaf.credential()) {
+        if !is_successor(group, committer, leaf) {
             return Err(CommitRefusal::leaf_identity_changed());
         }
     }
@@ -50,11 +50,7 @@ pub fn require_leaf_identity_kept(
         let Sender::Member(leaf) = update.sender() else {
             return Err(CommitRefusal::leaf_identity_changed());
         };
-        if !is_successor(
-            group,
-            *leaf,
-            update.update_proposal().leaf_node().credential(),
-        ) {
+        if !is_successor(group, *leaf, update.update_proposal().leaf_node()) {
             return Err(CommitRefusal::leaf_identity_changed());
         }
     }
@@ -64,3 +60,7 @@ pub fn require_leaf_identity_kept(
 #[cfg(test)]
 #[path = "leaf_succession_tests.rs"]
 pub mod tests;
+
+#[cfg(all(test, feature = "did-webvh"))]
+#[path = "leaf_succession_didwebvh_tests.rs"]
+mod didwebvh_tests;

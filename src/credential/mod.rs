@@ -1,0 +1,174 @@
+//! What an MLS credential says about the member whose leaf carries it, and when one credential may replace another in
+//! that member's leaf.
+//!
+//! RFC 9420 leaves both to the application: how a credential names its holder (§5.3), and when a replacing credential
+//! is "valid as a successor" to the one it replaces (§5.3.1). This module decides them for the crate, credential type
+//! by credential type, and no other module reads a credential's content to name a member. A credential of a type it
+//! does not read names no member and succeeds no credential, and its bytes are never read as another type's.
+//!
+//! Read in every build:
+//!
+//! - a Basic credential, whose identity is its content bytes.
+//!
+//! Read with the `did-webvh` feature:
+//!
+//! - a `did_webvh` credential (draft-atwood-mls-didwebvh-credential), only when its log verifies and its head authorizes
+//!   the signature key of the leaf that carries it (§Binding to the `LeafNode`), both checked by the `mls-didwebvh`
+//!   crate. Its identity is the log's SCID; the MIMI user it names, when it names one, is the one `mimi:` entry of its
+//!   head DID document's `alsoKnownAs`, read as the reference implementation reads it ([`DidWebvhMember::mimi_uri`]).
+//!
+//! A credential is read together with its leaf's signature key, because a `did_webvh` credential names its holder only
+//! for a key its log authorizes. A Basic credential is not bound to its leaf's key, and its reading ignores the key.
+
+use openmls::prelude::{Credential, CredentialType};
+
+#[cfg(feature = "did-webvh")]
+mod did_webvh;
+#[cfg(all(test, feature = "did-webvh"))]
+pub(crate) use did_webvh::fixtures;
+#[cfg(feature = "did-webvh")]
+pub use did_webvh::{configure_did_webvh, DidWebvhMember};
+
+/// A credential as this crate reads it, for the leaf whose signature key it was read with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MemberCredential {
+    /// A Basic credential: its identity, the credential's content bytes as they are.
+    Basic {
+        /// The identity bytes.
+        identity: Vec<u8>,
+    },
+    /// A `did_webvh` credential whose log verified and authorizes the leaf's signature key.
+    #[cfg(feature = "did-webvh")]
+    DidWebvh(DidWebvhMember),
+}
+
+/// The credential types this crate reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Basic,
+    #[cfg(feature = "did-webvh")]
+    DidWebvh,
+}
+
+fn kind(credential: &Credential) -> Option<Kind> {
+    match credential.credential_type() {
+        CredentialType::Basic => Some(Kind::Basic),
+        #[cfg(feature = "did-webvh")]
+        CredentialType::Other(code) if did_webvh::is_read_type(code) => Some(Kind::DidWebvh),
+        _ => None,
+    }
+}
+
+/// What `credential` says about the member whose leaf carries it with `signature_key`: `None` for a credential type
+/// this crate does not read, and for a `did_webvh` credential whose log does not verify or does not authorize
+/// `signature_key`.
+#[must_use]
+pub fn read(credential: &Credential, signature_key: &[u8]) -> Option<MemberCredential> {
+    #[cfg(not(feature = "did-webvh"))]
+    let _ = signature_key;
+    match kind(credential)? {
+        Kind::Basic => Some(MemberCredential::Basic {
+            identity: credential.serialized_content().to_vec(),
+        }),
+        #[cfg(feature = "did-webvh")]
+        Kind::DidWebvh => {
+            did_webvh::read(credential, signature_key).map(MemberCredential::DidWebvh)
+        }
+    }
+}
+
+/// How a renewed leaf's MIMI user URI may change, on top of the credential's own successor rule. Basic credentials name
+/// no URI apart from their identity bytes, which every rule keeps, so the rules differ only for `did_webvh`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UriRule {
+    /// The credential's own rule only.
+    Credential,
+    /// A URI may be named for the first time, or kept.
+    Fleet,
+    /// The old credential names a URI, and the new one keeps it.
+    Mimi,
+}
+
+/// Whether a member's leaf may carry `new`, with signature key `new_key`, in place of `old`, with `old_key`, by the
+/// credential's own rule (RFC 9420 §5.3.1): both are of one type this crate reads, and they name the same member.
+///
+/// - Basic: the same identity bytes, exactly. The keys are not compared, so a signing-key rotation keeps the member.
+/// - `did_webvh`: the draft's rule (§Successor Credentials: the same SCID, the old log a prefix of the new one), each
+///   log authorizing its own leaf's key. The `mimi:` URI is not compared: a credential rule names the member, and the
+///   member is its SCID.
+///
+/// A group whose members are also MIMI users adds a rule on the URI: [`is_valid_fleet_successor`] or
+/// [`is_valid_mimi_successor`].
+#[must_use]
+pub fn is_valid_successor(
+    old: &Credential,
+    old_key: &[u8],
+    new: &Credential,
+    new_key: &[u8],
+) -> bool {
+    successor(old, old_key, new, new_key, UriRule::Credential)
+}
+
+/// [`is_valid_successor`], and the `mimi:` URI is either named for the first time (the old credential names none) or
+/// kept. A URI that changes, or one that is dropped, is refused.
+///
+/// This is the rule for a group whose members order its commits among themselves, keyed on each member's SCID: a
+/// member that had no MIMI name yet takes its first one without leaving the group, since nothing in the group was keyed
+/// on a URI it did not have. A rename after that is no successor here either: a renamed member leaves and joins again.
+/// The commit receive paths of [`crate::mls`] and [`crate::mimi`] apply this rule to every renewed leaf.
+#[must_use]
+pub fn is_valid_fleet_successor(
+    old: &Credential,
+    old_key: &[u8],
+    new: &Credential,
+    new_key: &[u8],
+) -> bool {
+    successor(old, old_key, new, new_key, UriRule::Fleet)
+}
+
+/// [`is_valid_successor`], and the old credential names a `mimi:` URI that the new one keeps: the rule of a MIMI room
+/// whose hub orders its commits, kept exactly as a MIMI hub reading the same credential applies it, so the hub and the
+/// room's members take and refuse the same renewals.
+///
+/// The URI condition is stricter than the credential's own successor rule, on purpose, and it is a MIMI rule, not a
+/// credential rule. A room's participant list is keyed by user URI, and every client of a user carries that user's
+/// identifier (draft-ietf-mimi-protocol §7.5: "the identifier for each user in participants.user is the same across
+/// all that user's clients in the room"). A leaf whose URI changed while its list entry stayed would break that for
+/// every member of the room. So a renamed user (the same SCID, a new URI) is no successor here: it leaves the room and
+/// joins again under its new URI. Do not relax this to the credential's rule alone.
+#[must_use]
+pub fn is_valid_mimi_successor(
+    old: &Credential,
+    old_key: &[u8],
+    new: &Credential,
+    new_key: &[u8],
+) -> bool {
+    successor(old, old_key, new, new_key, UriRule::Mimi)
+}
+
+fn successor(
+    old: &Credential,
+    old_key: &[u8],
+    new: &Credential,
+    new_key: &[u8],
+    rule: UriRule,
+) -> bool {
+    #[cfg(not(feature = "did-webvh"))]
+    let _ = rule;
+    match (read(old, old_key), read(new, new_key)) {
+        (
+            Some(MemberCredential::Basic { identity: before }),
+            Some(MemberCredential::Basic { identity: after }),
+        ) => before == after,
+        #[cfg(feature = "did-webvh")]
+        (Some(MemberCredential::DidWebvh(before)), Some(MemberCredential::DidWebvh(after))) => {
+            did_webvh::is_valid_successor(&before, &after, rule)
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

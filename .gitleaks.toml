@@ -12,6 +12,13 @@ paths = [
     # The known-answer stored message and both members' group state (src/mls/targeted/tests/kat.rs). Its keys exist
     # only for this vector, which only the ignored `regenerate_stored_message` test writes.
     '''src/mls/targeted/testdata/stored_message_v1\.json$''',
+    # The did_webvh credential's interop vectors and the DIF did:webvh test suite's logs (tests/vectors/didwebvh/, see its
+    # PROVENANCE). A did:webvh log is public by design: update keys, publicKeyMultibase values, pre-rotation key hashes
+    # and proof signatures. The interop vectors also carry their generator's device seeds, derived from fixed names
+    # ("keys from fixed names", vectors.PROVENANCE) for these vectors only. Copied byte for byte from their sources, as
+    # their SHA-256 records show; nothing outside the tests uses any of them.
+    '''tests/vectors/didwebvh/vectors\.json$''',
+    '''tests/vectors/didwebvh/dif/[a-z0-9-]+/did\.jsonl$''',
 ]
 
 # Cargo lockfiles stay scanned. The default generic-api-key rule reads the dependency name `libcrux-secrets`, with the

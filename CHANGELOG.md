@@ -5,6 +5,22 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `credential`: the one place the crate reads what an MLS credential says about its member, and decides when one
+  credential may replace another in a member's leaf (RFC 9420 §5.3, §5.3.1). `credential::read` takes a credential with
+  its leaf's signature key: a Basic credential names its identity bytes; with `did-webvh`, a `did_webvh` credential
+  names its SCID and its one `mimi:` `alsoKnownAs` URI, only when its log verifies and authorizes that key; any other
+  type names nothing. Three successor rules, which agree on Basic credentials (the same identity bytes):
+  - `is_valid_successor`, the credential's own rule: for `did_webvh`, the draft's (the same SCID, the old log a prefix
+    of the new), each log authorizing its own leaf's key;
+  - `is_valid_fleet_successor`: that, and the `mimi:` URI named for the first time or kept;
+  - `is_valid_mimi_successor`: that, and a `mimi:` URI the old credential names and the new one keeps, the rule a MIMI
+    hub reading the same credential applies.
+
+  The leaf-identity check on the commit receive paths now goes through `is_valid_fleet_successor`, reading each leaf
+  with its own signature key; for Basic credentials its answers are unchanged. With `did-webvh`,
+  `credential::configure_did_webvh` sets the code points once (the `mls-didwebvh` defaults otherwise). The tests read
+  the reference implementation's vectors and a DIF did:webvh subset (`tests/vectors/didwebvh/`), the same files a MIMI
+  hub's tests read.
 - A `virtual-clients` feature, off by default, turning on openmls's virtual-clients draft (and `mimi-app-data`, since
   the draft needs openmls's extensions draft). Under the draft openmls creates every message and commit unconfirmed
   and offers no call that sends without that step, so with the feature each of this crate's sends and commits is
