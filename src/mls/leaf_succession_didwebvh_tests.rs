@@ -12,8 +12,9 @@ use openmls_rust_crypto::OpenMlsRustCrypto;
 use tls_codec::{Deserialize as _, Serialize as _};
 
 use crate::credential::fixtures::{append_naming, appended, device, log, of};
+use crate::credential::SuccessorRule;
 use crate::mls::commit_refusal::{CommitRefusal, CommitRefusalReason};
-use crate::mls::MlsSigner;
+use crate::mls::{GroupState, MlsSigner};
 
 const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 const ALICE: &str = "mimi://example.com/u/alice";
@@ -21,6 +22,24 @@ const BOB: &str = "mimi://example.com/u/bob";
 
 fn did_webvh() -> CredentialType {
     CredentialType::Other(CodePoints::DEFAULT.credential_type())
+}
+
+/// A group of the native or MIMI lane, or a MIMI room keeping its state in the app data dictionary.
+#[derive(Clone, Copy)]
+enum Room {
+    Plain,
+    AppData,
+}
+
+/// [`capabilities`] and the app data dictionary with its AppDataUpdate proposals.
+fn app_data_capabilities() -> Capabilities {
+    Capabilities::new(
+        None,
+        Some(&[SUITE]),
+        Some(&[ExtensionType::AppDataDictionary]),
+        Some(&[ProposalType::AppDataUpdate]),
+        Some(&[CredentialType::Basic, did_webvh()]),
+    )
 }
 
 fn capabilities() -> Capabilities {
@@ -53,14 +72,35 @@ struct Member {
 
 /// Alice (leaf 0, `alice` under device key 10) and Bob (leaf 1, `bob` under device key 20), both with `did_webvh`
 /// leaves, each with its own state of the group.
-fn alice_and_bob(alice_log: &DidLog) -> (Member, Member) {
+fn alice_and_bob(alice_log: &DidLog, room: Room) -> (Member, Member) {
     let alice_provider = OpenMlsRustCrypto::default();
     let alice_signer = signer(10);
-    let config = MlsGroupCreateConfig::builder()
-        .ciphersuite(SUITE)
-        .capabilities(capabilities())
-        .use_ratchet_tree_extension(true)
-        .build();
+    let config = match room {
+        Room::Plain => MlsGroupCreateConfig::builder()
+            .ciphersuite(SUITE)
+            .capabilities(capabilities())
+            .use_ratchet_tree_extension(true)
+            .build(),
+        Room::AppData => MlsGroupCreateConfig::builder()
+            .ciphersuite(SUITE)
+            .capabilities(app_data_capabilities())
+            .use_ratchet_tree_extension(true)
+            .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
+            .with_group_context_extensions(
+                Extensions::from_vec(vec![
+                    Extension::AppDataDictionary(AppDataDictionaryExtension::new(
+                        AppDataDictionary::new(),
+                    )),
+                    Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+                        &[ExtensionType::AppDataDictionary],
+                        &[ProposalType::AppDataUpdate],
+                        &[did_webvh()],
+                    )),
+                ])
+                .unwrap(),
+            )
+            .build(),
+    };
     let mut alice_group = MlsGroup::new(
         &alice_provider,
         &alice_signer,
@@ -73,7 +113,10 @@ fn alice_and_bob(alice_log: &DidLog) -> (Member, Member) {
     let bob_signer = signer(20);
     let bob_log = log("bob", 2, &[device(20)], &[BOB]);
     let key_package = KeyPackage::builder()
-        .leaf_node_capabilities(capabilities())
+        .leaf_node_capabilities(match room {
+            Room::Plain => capabilities(),
+            Room::AppData => app_data_capabilities(),
+        })
         .build(
             SUITE,
             &bob_provider,
@@ -96,7 +139,12 @@ fn alice_and_bob(alice_log: &DidLog) -> (Member, Member) {
     };
     let bob_group = StagedWelcome::new_from_welcome(
         &bob_provider,
-        &MlsGroupJoinConfig::default(),
+        &match room {
+            Room::Plain => MlsGroupJoinConfig::default(),
+            Room::AppData => MlsGroupJoinConfig::builder()
+                .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
+                .build(),
+        },
         welcome,
         None,
     )
@@ -118,13 +166,14 @@ fn alice_and_bob(alice_log: &DidLog) -> (Member, Member) {
 }
 
 /// Alice's Commit renewing her leaf with `credential` under the signer `[new_seed; 32]` (her own key when `new_seed`
-/// is 10), as Bob stages it, and the answer of the leaf-identity check on Bob's side.
-fn bob_checks_alices_renewal(
+/// is 10), TLS-encoded, and Bob, who has not processed it yet.
+fn alices_renewal(
     alice_log: &DidLog,
     credential: Credential,
     new_seed: u8,
-) -> Result<(), CommitRefusal> {
-    let (mut alice, mut bob) = alice_and_bob(alice_log);
+    room: Room,
+) -> (Member, Vec<u8>) {
+    let (mut alice, bob) = alice_and_bob(alice_log, room);
     let new_signer = signer(new_seed);
     let bundle = alice
         .group
@@ -146,8 +195,17 @@ fn bob_checks_alices_renewal(
         .stage_commit(&alice.provider)
         .unwrap();
     let (commit, _, _) = bundle.into_messages();
-    let commit =
-        MlsMessageIn::tls_deserialize_exact(commit.tls_serialize_detached().unwrap()).unwrap();
+    (bob, commit.tls_serialize_detached().unwrap())
+}
+
+/// Alice's renewal as Bob stages it, and the answer of the leaf-identity check on Bob's side under the fleet rule.
+fn bob_checks_alices_renewal(
+    alice_log: &DidLog,
+    credential: Credential,
+    new_seed: u8,
+) -> Result<(), CommitRefusal> {
+    let (mut bob, commit) = alices_renewal(alice_log, credential, new_seed, Room::Plain);
+    let commit = MlsMessageIn::tls_deserialize_exact(commit).unwrap();
     let processed = bob
         .group
         .process_message(&bob.provider, commit.try_into_protocol_message().unwrap())
@@ -159,8 +217,81 @@ fn bob_checks_alices_renewal(
         staged.update_path_leaf_node().is_some(),
         "the Commit renews Alice's leaf"
     );
-    super::require_leaf_identity_kept(&bob.group, &staged, LeafNodeIndex::new(0))
+    super::require_leaf_identity_kept(
+        &bob.group,
+        &staged,
+        LeafNodeIndex::new(0),
+        SuccessorRule::Fleet,
+    )
 }
+
+/// Bob's group state as the crate's receive functions take it.
+fn state_of(member: &Member) -> Vec<u8> {
+    let storage_map = member
+        .provider
+        .storage()
+        .values
+        .read()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    serde_json::to_vec(&GroupState {
+        group_id: member.group.group_id().as_slice().to_vec(),
+        storage_map,
+    })
+    .unwrap()
+}
+
+/// How one of the crate's receive functions answers Alice's renewal: `Ok` when it took the Commit, else the reason of
+/// its refusal (`None` when it refused for something other than a [`CommitRefusal`]).
+type PathAnswer = Result<(), Option<CommitRefusalReason>>;
+
+fn path_answer<T>(answer: anyhow::Result<T>) -> PathAnswer {
+    answer.map(|_| ()).map_err(|error| {
+        error
+            .downcast_ref::<CommitRefusal>()
+            .map(CommitRefusal::reason)
+    })
+}
+
+/// Alice's renewal through the native lane's receive function, the MIMI lane's, and the MIMI lane's with each rule.
+struct Paths {
+    native: PathAnswer,
+    mimi: PathAnswer,
+    mimi_fleet: PathAnswer,
+    mimi_mimi: PathAnswer,
+}
+
+fn through_every_path(alice_log: &DidLog, credential: &Credential, new_seed: u8) -> Paths {
+    let (bob, commit) = alices_renewal(alice_log, credential.clone(), new_seed, Room::Plain);
+    let state = state_of(&bob);
+    let with = |rule| {
+        path_answer(crate::mimi::mls_process_commit_appsync_with(
+            state.clone(),
+            Vec::new(),
+            commit.clone(),
+            crate::mls::JoinLifetimes::Verify,
+            rule,
+        ))
+    };
+    Paths {
+        native: path_answer(crate::mls::groups::mls_process_commit(
+            state.clone(),
+            Vec::new(),
+            commit.clone(),
+        )),
+        mimi: path_answer(crate::mimi::mls_process_commit_appsync(
+            state.clone(),
+            Vec::new(),
+            commit.clone(),
+        )),
+        mimi_fleet: with(SuccessorRule::Fleet),
+        mimi_mimi: with(SuccessorRule::Mimi),
+    }
+}
+
+const REFUSED: PathAnswer = Err(Some(CommitRefusalReason::Credential));
 
 fn reason(answer: &Result<(), CommitRefusal>) -> Option<CommitRefusalReason> {
     answer.as_ref().err().map(CommitRefusal::reason)
@@ -243,5 +374,95 @@ fn a_renewal_that_drops_the_uri_is_refused() {
         reason(&bob_checks_alices_renewal(&v1, dropped, 10)),
         Some(CommitRefusalReason::Credential),
         "PLANT-LEAF-DIDWEBVH-DROP"
+    );
+}
+
+#[test]
+fn a_first_naming_is_taken_where_members_order_commits_and_refused_where_a_hub_does() {
+    let v1 = log("alice", 1, &[device(10)], &[]);
+    let named = append_naming(&v1, 1, &[device(10)], &[ALICE]);
+    let paths = through_every_path(&v1, &named, 10);
+    assert_eq!(
+        paths.native,
+        Ok(()),
+        "PLANT-PATH-NATIVE: the native lane takes a first naming"
+    );
+    assert_eq!(
+        paths.mimi, REFUSED,
+        "PLANT-PATH-MIMI: the MIMI lane's default refuses it"
+    );
+    assert_eq!(
+        paths.mimi_fleet,
+        Ok(()),
+        "PLANT-PATH-WITH: the caller's fleet rule takes it"
+    );
+    assert_eq!(
+        paths.mimi_mimi, REFUSED,
+        "PLANT-PATH-WITH: the caller's MIMI rule refuses it"
+    );
+}
+
+#[test]
+fn a_rename_or_another_scid_is_refused_on_every_path() {
+    let v1 = log("alice", 1, &[device(10)], &[ALICE]);
+    let renamed = append_naming(&v1, 1, &[device(10)], &["mimi://example.com/u/alice2"]);
+    let impostor = of(&log("alice", 3, &[device(10)], &[ALICE]));
+    for (what, credential) in [("a rename", renamed), ("another SCID", impostor)] {
+        let paths = through_every_path(&v1, &credential, 10);
+        for (path, answer) in [
+            ("native", paths.native),
+            ("mimi", paths.mimi),
+            ("mimi with fleet", paths.mimi_fleet),
+            ("mimi with mimi", paths.mimi_mimi),
+        ] {
+            assert_eq!(answer, REFUSED, "{what} through {path}");
+        }
+    }
+}
+
+#[test]
+fn a_kept_uri_renewal_is_taken_on_every_path() {
+    let v1 = log("alice", 1, &[device(10)], &[ALICE]);
+    let v2 = of(&appended(&v1, 1, &[device(10), device(11)]));
+    let paths = through_every_path(&v1, &v2, 11);
+    assert_eq!(paths.native, Ok(()));
+    assert_eq!(paths.mimi, Ok(()));
+    assert_eq!(paths.mimi_fleet, Ok(()));
+    assert_eq!(paths.mimi_mimi, Ok(()));
+}
+
+/// Alice's renewal through the app data room's receive function.
+fn through_the_app_data_path(
+    alice_log: &DidLog,
+    credential: Credential,
+    new_seed: u8,
+) -> PathAnswer {
+    let (bob, commit) = alices_renewal(alice_log, credential, new_seed, Room::AppData);
+    let keep = |_: u16, before: Option<&[u8]>, _: &[crate::mimi::app_data::Change<'_>]| {
+        Ok(before.map(<[u8]>::to_vec))
+    };
+    path_answer(crate::mimi::app_data::mimi_process_commit_app_data(
+        state_of(&bob),
+        Vec::new(),
+        commit,
+        &keep,
+    ))
+}
+
+#[test]
+fn the_app_data_path_holds_a_renewal_to_the_mimi_rule() {
+    let v1 = log("alice", 1, &[device(10)], &[ALICE]);
+    let v2 = of(&appended(&v1, 1, &[device(10), device(11)]));
+    assert_eq!(
+        through_the_app_data_path(&v1, v2, 11),
+        Ok(()),
+        "a kept URI is taken"
+    );
+    let unnamed = log("alice", 1, &[device(10)], &[]);
+    let named = append_naming(&unnamed, 1, &[device(10)], &[ALICE]);
+    assert_eq!(
+        through_the_app_data_path(&unnamed, named, 10),
+        REFUSED,
+        "PLANT-PATH-APP-DATA: a first naming in a hub-ordered room"
     );
 }

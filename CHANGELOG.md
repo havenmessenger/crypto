@@ -16,8 +16,12 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
   - `is_valid_mimi_successor`: that, and a `mimi:` URI the old credential names and the new one keeps, the rule a MIMI
     hub reading the same credential applies.
 
-  The leaf-identity check on the commit receive paths now goes through `is_valid_fleet_successor`, reading each leaf
-  with its own signature key; for Basic credentials its answers are unchanged. With `did-webvh`,
+  `credential::SuccessorRule` names them. The leaf-identity check on the commit receive paths reads each leaf with its
+  own signature key and holds it to the rule of whoever orders the group's commits: the native lane's
+  `mls_process_commit` takes `Fleet`; the MIMI lane's `mls_process_commit_appsync` and `mimi_process_commit_app_data`
+  take `Mimi`, a hub-ordered room's rule. For Basic credentials every answer is unchanged. **API change:**
+  `mls_process_commit_appsync_with` and `mimi_process_commit_summarized` take a `SuccessorRule` after `lifetimes`, so
+  a caller whose rooms its own members order passes `Fleet` and a hub-ordered caller passes `Mimi`. With `did-webvh`,
   `credential::configure_did_webvh` sets the code points once (the `mls-didwebvh` defaults otherwise). The tests read
   the reference implementation's vectors and a DIF did:webvh subset (`tests/vectors/didwebvh/`), the same files a MIMI
   hub's tests read.

@@ -78,16 +78,43 @@ pub fn read(credential: &Credential, signature_key: &[u8]) -> Option<MemberCrede
     }
 }
 
-/// How a renewed leaf's MIMI user URI may change, on top of the credential's own successor rule. Basic credentials name
-/// no URI apart from their identity bytes, which every rule keeps, so the rules differ only for `did_webvh`.
+/// Which successor rule a renewed leaf is held to: how its MIMI user URI may change, on top of the credential's own
+/// rule. Basic credentials name no URI apart from their identity bytes, which every rule keeps, so the rules differ only
+/// for `did_webvh`. The caller that knows who orders a group's commits chooses the rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UriRule {
-    /// The credential's own rule only.
+pub enum SuccessorRule {
+    /// The credential's own rule only: [`is_valid_successor`].
     Credential,
-    /// A URI may be named for the first time, or kept.
+    /// A URI may be named for the first time, or kept: [`is_valid_fleet_successor`]. For a group whose members order
+    /// its commits among themselves.
     Fleet,
-    /// The old credential names a URI, and the new one keeps it.
+    /// The old credential names a URI, and the new one keeps it: [`is_valid_mimi_successor`]. For a MIMI room whose
+    /// hub orders its commits.
     Mimi,
+}
+
+/// Whether a member's leaf may carry `new`, with `new_key`, in place of `old`, with `old_key`, under `rule`.
+#[must_use]
+pub fn is_valid_successor_under(
+    rule: SuccessorRule,
+    old: &Credential,
+    old_key: &[u8],
+    new: &Credential,
+    new_key: &[u8],
+) -> bool {
+    #[cfg(not(feature = "did-webvh"))]
+    let _ = rule;
+    match (read(old, old_key), read(new, new_key)) {
+        (
+            Some(MemberCredential::Basic { identity: before }),
+            Some(MemberCredential::Basic { identity: after }),
+        ) => before == after,
+        #[cfg(feature = "did-webvh")]
+        (Some(MemberCredential::DidWebvh(before)), Some(MemberCredential::DidWebvh(after))) => {
+            did_webvh::is_valid_successor(&before, &after, rule)
+        }
+        _ => false,
+    }
 }
 
 /// Whether a member's leaf may carry `new`, with signature key `new_key`, in place of `old`, with `old_key`, by the
@@ -107,7 +134,7 @@ pub fn is_valid_successor(
     new: &Credential,
     new_key: &[u8],
 ) -> bool {
-    successor(old, old_key, new, new_key, UriRule::Credential)
+    is_valid_successor_under(SuccessorRule::Credential, old, old_key, new, new_key)
 }
 
 /// [`is_valid_successor`], and the `mimi:` URI is either named for the first time (the old credential names none) or
@@ -116,7 +143,6 @@ pub fn is_valid_successor(
 /// This is the rule for a group whose members order its commits among themselves, keyed on each member's SCID: a
 /// member that had no MIMI name yet takes its first one without leaving the group, since nothing in the group was keyed
 /// on a URI it did not have. A rename after that is no successor here either: a renamed member leaves and joins again.
-/// The commit receive paths of [`crate::mls`] and [`crate::mimi`] apply this rule to every renewed leaf.
 #[must_use]
 pub fn is_valid_fleet_successor(
     old: &Credential,
@@ -124,7 +150,7 @@ pub fn is_valid_fleet_successor(
     new: &Credential,
     new_key: &[u8],
 ) -> bool {
-    successor(old, old_key, new, new_key, UriRule::Fleet)
+    is_valid_successor_under(SuccessorRule::Fleet, old, old_key, new, new_key)
 }
 
 /// [`is_valid_successor`], and the old credential names a `mimi:` URI that the new one keeps: the rule of a MIMI room
@@ -144,29 +170,7 @@ pub fn is_valid_mimi_successor(
     new: &Credential,
     new_key: &[u8],
 ) -> bool {
-    successor(old, old_key, new, new_key, UriRule::Mimi)
-}
-
-fn successor(
-    old: &Credential,
-    old_key: &[u8],
-    new: &Credential,
-    new_key: &[u8],
-    rule: UriRule,
-) -> bool {
-    #[cfg(not(feature = "did-webvh"))]
-    let _ = rule;
-    match (read(old, old_key), read(new, new_key)) {
-        (
-            Some(MemberCredential::Basic { identity: before }),
-            Some(MemberCredential::Basic { identity: after }),
-        ) => before == after,
-        #[cfg(feature = "did-webvh")]
-        (Some(MemberCredential::DidWebvh(before)), Some(MemberCredential::DidWebvh(after))) => {
-            did_webvh::is_valid_successor(&before, &after, rule)
-        }
-        _ => false,
-    }
+    is_valid_successor_under(SuccessorRule::Mimi, old, old_key, new, new_key)
 }
 
 #[cfg(test)]

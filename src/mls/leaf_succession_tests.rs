@@ -291,8 +291,12 @@ fn an_update_proposal_renaming_its_senders_leaf_is_refused() {
             1,
             "the commit covers Bob's Update"
         );
-        let verdict =
-            super::require_leaf_identity_kept(&mallory.group, &staged, LeafNodeIndex::new(0));
+        let verdict = super::require_leaf_identity_kept(
+            &mallory.group,
+            &staged,
+            LeafNodeIndex::new(0),
+            crate::credential::SuccessorRule::Fleet,
+        );
         assert_eq!(
             verdict.as_ref().err().map(CommitRefusal::reason),
             refused.then_some(CommitRefusalReason::Credential),

@@ -7,12 +7,15 @@
 //! so without this check a member could rename its leaf to any identity, and every lookup of a member by its credential
 //! (a removal by name included) would then find the wrong leaf or none.
 //!
-//! The successor rule is [`crate::credential::is_valid_fleet_successor`], read with each leaf's signature key: two
-//! Basic credentials with the same identity bytes, or, with the `did-webvh` feature, two `did_webvh` credentials of the
-//! same member whose `mimi:` URI is named for the first time or kept. Anything else refuses the Commit before it is
-//! merged, so the caller's state stays as it was.
+//! The successor rule is the caller's [`SuccessorRule`], read with each leaf's signature key: for Basic credentials,
+//! under every rule, the same identity bytes; with the `did-webvh` feature, for `did_webvh` credentials, the same member
+//! with its `mimi:` URI named for the first time or kept (`Fleet`, a group whose members order its commits), or kept
+//! (`Mimi`, a MIMI room whose hub orders them). Anything else refuses the Commit before it is merged, so the caller's
+//! state stays as it was.
 
 use openmls::prelude::{LeafNode, LeafNodeIndex, MlsGroup, Sender, StagedCommit};
+
+use crate::credential::SuccessorRule;
 
 use crate::mls::commit_refusal::CommitRefusal;
 
@@ -22,9 +25,15 @@ pub const LEAF_IDENTITY_CHANGED: &str =
 
 /// Whether `new` may replace the leaf at `leaf` in `group`: the leaf is in the group, and `new`'s credential, read with
 /// `new`'s signature key, is a valid successor of that leaf's credential, read with that leaf's signature key.
-fn is_successor(group: &MlsGroup, leaf: LeafNodeIndex, new: &LeafNode) -> bool {
+fn is_successor(
+    group: &MlsGroup,
+    leaf: LeafNodeIndex,
+    new: &LeafNode,
+    rule: SuccessorRule,
+) -> bool {
     group.member_at(leaf).is_some_and(|member| {
-        crate::credential::is_valid_fleet_successor(
+        crate::credential::is_valid_successor_under(
+            rule,
             &member.credential,
             &member.signature_key,
             new.credential(),
@@ -35,14 +44,15 @@ fn is_successor(group: &MlsGroup, leaf: LeafNodeIndex, new: &LeafNode) -> bool {
 
 /// Refuse `staged`, a Commit by the member at `committer` processed on `group` (the group before it is merged), when a
 /// leaf it installs for an existing member names another identity than that member's leaf: the committer's `UpdatePath`
-/// leaf, or the leaf of an Update proposal it covers.
+/// leaf, or the leaf of an Update proposal it covers. Each replacing leaf is held to `rule`.
 pub fn require_leaf_identity_kept(
     group: &MlsGroup,
     staged: &StagedCommit,
     committer: LeafNodeIndex,
+    rule: SuccessorRule,
 ) -> Result<(), CommitRefusal> {
     if let Some(leaf) = staged.update_path_leaf_node() {
-        if !is_successor(group, committer, leaf) {
+        if !is_successor(group, committer, leaf, rule) {
             return Err(CommitRefusal::leaf_identity_changed());
         }
     }
@@ -50,7 +60,7 @@ pub fn require_leaf_identity_kept(
         let Sender::Member(leaf) = update.sender() else {
             return Err(CommitRefusal::leaf_identity_changed());
         };
-        if !is_successor(group, *leaf, update.update_proposal().leaf_node()) {
+        if !is_successor(group, *leaf, update.update_proposal().leaf_node(), rule) {
             return Err(CommitRefusal::leaf_identity_changed());
         }
     }

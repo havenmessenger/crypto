@@ -635,10 +635,12 @@ pub fn mimi_process_commit_app_data_summarized(
         _ => anyhow::bail!("Expected a Commit, got a different message type"),
     };
     // A member's renewed leaf keeps its credential identity (`leaf_succession`).
+    // An app data room's hub orders its commits.
     crate::mls::leaf_succession::require_leaf_identity_kept(
         &group,
         &staged_commit,
         openmls::prelude::LeafNodeIndex::new(sender.leaf_index),
+        crate::credential::SuccessorRule::Mimi,
     )
     .map_err(anyhow::Error::new)?;
     let summary = super::view::commit_summary(&staged_commit, sender.leaf_index);

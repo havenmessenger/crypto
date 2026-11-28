@@ -928,19 +928,31 @@ pub fn mls_process_commit_appsync(
         bundle_bytes,
         commit_bytes,
         crate::mls::JoinLifetimes::Verify,
+        crate::credential::SuccessorRule::Mimi,
     )
 }
 
-/// [`mls_process_commit_appsync`], reading the Adds in the Commit under `lifetimes`. A member that may read an Add after
-/// its KeyPackage lapsed takes `Skip`. Only the reading side: a sender still can't Add a lapsed KeyPackage.
+/// [`mls_process_commit_appsync`], reading the Adds in the Commit under `lifetimes`, and holding each renewed leaf to
+/// `successor`. A member that may read an Add after its KeyPackage lapsed takes `Skip`; only the reading side: a sender
+/// still can't Add a lapsed KeyPackage. A room whose hub orders its commits takes [`SuccessorRule::Mimi`], as
+/// [`mls_process_commit_appsync`] does; a room whose members order them takes [`SuccessorRule::Fleet`].
+///
+/// [`SuccessorRule::Mimi`]: crate::credential::SuccessorRule::Mimi
+/// [`SuccessorRule::Fleet`]: crate::credential::SuccessorRule::Fleet
 pub fn mls_process_commit_appsync_with(
     group_state_bytes: Vec<u8>,
     bundle_bytes: Vec<u8>,
     commit_bytes: Vec<u8>,
     lifetimes: crate::mls::JoinLifetimes,
+    successor: crate::credential::SuccessorRule,
 ) -> anyhow::Result<(Vec<u8>, Vec<u8>, crate::mls::AuthenticatedSender)> {
-    let (state, roster, sender, _) =
-        mimi_process_commit_summarized(group_state_bytes, bundle_bytes, commit_bytes, lifetimes)?;
+    let (state, roster, sender, _) = mimi_process_commit_summarized(
+        group_state_bytes,
+        bundle_bytes,
+        commit_bytes,
+        lifetimes,
+        successor,
+    )?;
     Ok((state, roster, sender))
 }
 
@@ -951,6 +963,7 @@ pub fn mimi_process_commit_summarized(
     bundle_bytes: Vec<u8>,
     commit_bytes: Vec<u8>,
     lifetimes: crate::mls::JoinLifetimes,
+    successor: crate::credential::SuccessorRule,
 ) -> anyhow::Result<(
     Vec<u8>,
     Vec<u8>,
@@ -1004,6 +1017,7 @@ pub fn mimi_process_commit_summarized(
                 &group,
                 &staged,
                 openmls::prelude::LeafNodeIndex::new(sender.leaf_index),
+                successor,
             )
             .map_err(anyhow::Error::new)?;
             group

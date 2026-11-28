@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use mls_didwebvh::{CodePoints, DidWebvhCredential, VerifiedLog};
 use openmls::prelude::Credential;
 
-use super::UriRule;
+use super::SuccessorRule;
 
 /// The `did_webvh` code points this process reads, as [`configure_did_webvh`] set them, or `None` when it reads no
 /// `did_webvh` credential. Unset, the `mls-didwebvh` crate's defaults are read.
@@ -118,7 +118,7 @@ pub(super) fn read(credential: &Credential, signature_key: &[u8]) -> Option<DidW
 pub(super) fn is_valid_successor(
     before: &DidWebvhMember,
     after: &DidWebvhMember,
-    rule: UriRule,
+    rule: SuccessorRule,
 ) -> bool {
     let (named, kept) = (
         before.mimi_uri().is_some(),
@@ -126,9 +126,9 @@ pub(super) fn is_valid_successor(
     );
     mls_didwebvh::rules::is_valid_successor(before.log(), after.log())
         && match rule {
-            UriRule::Credential => true,
-            UriRule::Fleet => !named || kept,
-            UriRule::Mimi => named && kept,
+            SuccessorRule::Credential => true,
+            SuccessorRule::Fleet => !named || kept,
+            SuccessorRule::Mimi => named && kept,
         }
 }
 

@@ -1595,8 +1595,14 @@ fn a_commit_adding_a_lapsed_key_package_is_refused_unless_lifetimes_are_skipped(
     let refused = mls_process_commit_appsync(state.clone(), bundle.clone(), commit.clone())
         .expect_err("the default still checks lifetimes");
     assert!(format!("{refused:?}").contains("Lifetime"), "{refused:?}");
-    mls_process_commit_appsync_with(state, bundle, commit, crate::mls::JoinLifetimes::Skip)
-        .expect("a member that skips lifetimes reads it");
+    mls_process_commit_appsync_with(
+        state,
+        bundle,
+        commit,
+        crate::mls::JoinLifetimes::Skip,
+        crate::credential::SuccessorRule::Mimi,
+    )
+    .expect("a member that skips lifetimes reads it");
 }
 
 /// By default a join refuses a tree holding a lapsed KeyPackage-sourced leaf.

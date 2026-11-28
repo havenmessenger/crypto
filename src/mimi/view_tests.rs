@@ -151,9 +151,14 @@ fn a_commit_summary_names_the_epoch_committer_and_proposals() {
     let roster = vec![0x81, 0x83, 0x02];
     let (_, _, commit) =
         mimi_add_member_commit_appsync(alice_state, alice, carol_kp, roster).unwrap();
-    let (bob_state, _, _, summary) =
-        mimi_process_commit_summarized(bob_state, bob, commit, crate::mls::JoinLifetimes::Verify)
-            .unwrap();
+    let (bob_state, _, _, summary) = mimi_process_commit_summarized(
+        bob_state,
+        bob,
+        commit,
+        crate::mls::JoinLifetimes::Verify,
+        crate::credential::SuccessorRule::Mimi,
+    )
+    .unwrap();
     assert_eq!(summary.epoch, 2);
     assert_eq!(summary.epoch, mimi_group_view(&bob_state).unwrap().epoch);
     assert_eq!(summary.committer_leaf, alice_leaf);

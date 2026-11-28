@@ -1113,10 +1113,12 @@ pub fn mls_process_commit(
     match processed.into_content() {
         ProcessedMessageContent::StagedCommitMessage(staged) => {
             // A member's renewed leaf keeps its credential identity (`leaf_succession`).
+            // The native lane's members order its commits among themselves.
             crate::mls::leaf_succession::require_leaf_identity_kept(
                 &group,
                 &staged,
                 openmls::prelude::LeafNodeIndex::new(sender.leaf_index),
+                crate::credential::SuccessorRule::Fleet,
             )
             .map_err(anyhow::Error::new)?;
             group
