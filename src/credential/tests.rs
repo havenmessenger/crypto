@@ -139,3 +139,18 @@ fn the_fleet_and_mimi_rules_answer_as_the_credential_rule_for_basic_credentials(
         );
     }
 }
+
+/// A credential given as its type code and content reads as the credential itself does.
+#[test]
+fn a_credential_given_as_its_parts_reads_as_the_credential() {
+    assert_eq!(
+        super::read_parts(1, b"alice", &[1; 32]),
+        read(&basic(b"alice"), &[1; 32]),
+        "PLANT-READ-PARTS: Basic by its code"
+    );
+    assert_eq!(
+        super::read_parts(0xF0F0, b"alice", &[1; 32]),
+        None,
+        "a type not read names no member"
+    );
+}

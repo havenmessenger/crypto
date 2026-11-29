@@ -259,3 +259,22 @@ fn a_did_webvh_credential_succeeds_no_basic_credential_and_none_succeeds_it() {
     );
     assert_eq!(rules(&alice, &device(10), &unread, &device(10)), NONE);
 }
+
+/// A `did_webvh` credential given as its type code and content reads as the credential itself does.
+#[test]
+fn a_did_webvh_credential_given_as_its_parts_reads_as_the_credential() {
+    let credential = of(&log("alice", 1, &[device(10)], &[ALICE]));
+    let code = CodePoints::DEFAULT.credential_type();
+    assert_eq!(
+        crate::credential::read_parts(code, credential.serialized_content(), &device(10)),
+        read(&credential, &device(10)),
+        "PLANT-READ-PARTS-DIDWEBVH"
+    );
+    assert!(
+        crate::credential::read_parts(code, credential.serialized_content(), &device(10)).is_some()
+    );
+    assert_eq!(
+        crate::credential::read_parts(code, credential.serialized_content(), &device(12)),
+        None
+    );
+}

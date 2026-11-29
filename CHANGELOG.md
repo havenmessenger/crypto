@@ -5,6 +5,9 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `credential::read_parts`: `credential::read` for a credential given as its RFC 9420 type code and content, for a
+  caller that keeps credentials as bytes. It reads every credential exactly as `read` does, which the tests check over
+  every did_webvh vector.
 - `holder_seal`: a small secret sealed to several holders' reader keys (RFC 9180 Base mode, through `reader_seal`),
   each able to open it alone. Every copy is bound to the caller's context and to its holder's key. A list that is empty,
   names a holder twice, or names a key the caller excluded is refused before anything is sealed. A versioned encoding

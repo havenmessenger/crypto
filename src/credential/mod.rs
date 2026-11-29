@@ -84,6 +84,21 @@ pub fn read(credential: &Credential, signature_key: &[u8]) -> Option<MemberCrede
     }
 }
 
+/// [`read`] for a credential given as its RFC 9420 credential type code and its content (the bytes after the type in
+/// the credential's encoding), as a caller that keeps credentials as bytes holds them. The type code is read exactly as
+/// the MLS implementation reads it, so `1` is Basic and the `did_webvh` code is the configured one.
+#[must_use]
+pub fn read_parts(
+    credential_type: u16,
+    content: &[u8],
+    signature_key: &[u8],
+) -> Option<MemberCredential> {
+    read(
+        &Credential::new(CredentialType::from(credential_type), content.to_vec()),
+        signature_key,
+    )
+}
+
 /// The identity bytes a member listing shows for the leaf carrying `credential` with `signature_key`: a Basic
 /// credential's identity, or, with `did-webvh`, a `did_webvh` credential's SCID, its identity under the draft. `None` for
 /// a credential [`read`] names no member for.

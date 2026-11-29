@@ -184,3 +184,36 @@ fn the_dif_logs_verify_as_the_draft_says() {
         "{positive} positive, {negative} negative"
     );
 }
+
+/// Every log vector, under each binding vector's key and each log's own authorized keys, reads the same through
+/// `read_parts` as through `read`.
+#[test]
+fn every_vector_reads_the_same_given_as_its_parts() {
+    let vectors = vectors();
+    let code = CodePoints::DEFAULT.credential_type();
+    let mut checked = 0;
+    let mut keys: Vec<Vec<u8>> = vectors["binding"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| hex::decode(text(&v["leaf"], "signature_key")).unwrap())
+        .collect();
+    keys.push(vec![0; 32]);
+    for entry in vectors["logs"].as_array().unwrap() {
+        let content = hex::decode(text(entry, "credential_tls")).unwrap();
+        let credential = did_webvh(content.clone());
+        let own: Vec<Vec<u8>> = verify_log(&credential)
+            .map(|log| log.authorized_keys().iter().map(|k| k.to_vec()).collect())
+            .unwrap_or_default();
+        for key in keys.iter().chain(own.iter()) {
+            assert_eq!(
+                crate::credential::read_parts(code, &content, key),
+                read(&credential, key),
+                "PLANT-READ-PARTS-VECTORS: {}",
+                text(entry, "name")
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 100, "only {checked} reads compared");
+}
