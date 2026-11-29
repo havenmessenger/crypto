@@ -252,12 +252,16 @@ pub fn make_lifetime(now_secs: u64) -> anyhow::Result<Lifetime> {
 /// Every field is derived from what openmls VERIFIED while processing the message, never from the
 /// decrypted body or an unverified framing claim. `signature_key` is the signing public key of the
 /// sender's ratchet-tree leaf - the leaf openmls checked the message signature against - held as raw
-/// bytes so a consumer derives whatever identity anchor it needs. `leaf_index` is the sender's
+/// bytes so a consumer derives whatever identity anchor it needs. `credential_type` and `credential`
+/// are that same leaf's credential (RFC 9420 §5.3: its type code and its content), so a consumer can
+/// read who the leaf says it is with the key it was read with (`credential::read_parts`). `leaf_index` is the sender's
 /// position in the tree; `group_id` and `epoch` name the group and the epoch the message was
 /// processed at (for a commit, the epoch the committer belonged to before the commit applies).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthenticatedSender {
     pub signature_key: Vec<u8>,
+    pub credential_type: u16,
+    pub credential: Vec<u8>,
     pub leaf_index: u32,
     pub group_id: Vec<u8>,
     pub epoch: u64,
@@ -289,6 +293,8 @@ pub(crate) fn authenticated_sender(
         anyhow::anyhow!("Authenticated sender leaf {leaf_index:?} is not in the tree")
     })?;
     Ok(AuthenticatedSender {
+        credential_type: u16::from(member.credential.credential_type()),
+        credential: member.credential.serialized_content().to_vec(),
         signature_key: member.signature_key,
         leaf_index: leaf_index.u32(),
         group_id: processed.group_id().as_slice().to_vec(),

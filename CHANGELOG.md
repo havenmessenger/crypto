@@ -5,6 +5,9 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `mls::AuthenticatedSender` carries the sender leaf's credential, `credential_type` and `credential` (its RFC 9420 type
+  code and content), read from the same leaf whose key openmls verified, so a caller can resolve who the sender is
+  (`credential::read_parts`) rather than only which key signed. A struct literal of it now names the two fields.
 - `credential::read_parts`: `credential::read` for a credential given as its RFC 9420 type code and content, for a
   caller that keeps credentials as bytes. It reads every credential exactly as `read` does, which the tests check over
   every did_webvh vector.

@@ -1430,6 +1430,11 @@ fn decrypt_surfaces_the_verified_signer_not_the_receiver() {
         "the group id must be surfaced"
     );
     assert_eq!(sender.leaf_index, 0, "alice is the group creator, leaf 0");
+    assert_eq!(
+        (sender.credential_type, sender.credential.as_slice()),
+        (1, b"alice-snd".as_slice()),
+        "the surfaced credential is the signer's own leaf's Basic credential"
+    );
 }
 
 /// `mls_process_commit` surfaces the COMMITTER's verified key - the member who authored the Add -
@@ -1478,6 +1483,11 @@ fn native_commit_surfaces_the_committer_not_the_added_or_processor() {
         "the surfaced sender must not be the member processing the commit"
     );
     assert_eq!(sender.leaf_index, 0, "alice the committer is leaf 0");
+    assert_eq!(
+        (sender.credential_type, sender.credential.as_slice()),
+        (1, b"alice-cmt".as_slice()),
+        "the surfaced credential is the committer's own leaf's, not the added member's"
+    );
     assert_eq!(
         sender.epoch, 1,
         "the commit was authored at the epoch after bob's add"
