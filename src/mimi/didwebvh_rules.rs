@@ -16,7 +16,8 @@
 use mls_didwebvh::rules::{self, Leaf, RuleError};
 use mls_didwebvh::{DidWebvhHeads, VerifiedLog};
 use openmls::prelude::{
-    Credential, Extensions, ExternalSender, GroupContext, LeafNode, MlsGroup, StagedCommit,
+    Credential, Extensions, ExternalSender, GroupContext, KeyPackage, LeafNode, MlsGroup,
+    StagedCommit,
 };
 use openmls_traits::crypto::OpenMlsCrypto;
 
@@ -223,9 +224,29 @@ pub fn join_on_records(
     rules::check_join(heads.unwrap_or(&empty), &as_leaves(leaves)).map_err(rule)
 }
 
+/// Why a `did_webvh` member is refused in a room whose state does not live in the app data dictionary: such a room
+/// cannot name the record in its `app_components`, so the draft makes any group holding a `did_webvh` leaf there
+/// invalid.
+pub const NOT_AN_APP_DATA_ROOM: &str =
+    "a did_webvh member is admitted only to a room whose state lives in the app data dictionary";
+
+/// Whether `staged` brings a `did_webvh` leaf into the group: an Add's KeyPackage, an Update proposal's leaf, or the
+/// committer's `UpdatePath` leaf.
+fn brings_did_webvh(staged: &StagedCommit) -> bool {
+    staged.add_proposals().any(|add| {
+        credential::is_did_webvh(add.add_proposal().key_package().leaf_node().credential())
+    }) || staged
+        .update_proposals()
+        .any(|update| credential::is_did_webvh(update.update_proposal().leaf_node().credential()))
+        || staged
+            .update_path_leaf_node()
+            .is_some_and(|leaf| credential::is_did_webvh(leaf.credential()))
+}
+
 /// `staged`, a Commit processed on `group` (the group before it is merged), checked against the rules over the tree
-/// after it, as the MLS implementation computes that tree. A room whose state does not live in the app data dictionary
-/// is not checked.
+/// after it, as the MLS implementation computes that tree. In a room whose state does not live in the app data
+/// dictionary, only the leaves the Commit brings are read: one that is a `did_webvh` leaf refuses it. The room's
+/// existing leaves cannot be, as each was refused on its way in.
 pub fn check_staged_commit(
     group: &MlsGroup,
     staged: &StagedCommit,
@@ -234,6 +255,9 @@ pub fn check_staged_commit(
     let before = group.extensions();
     let after = staged.group_context().extensions();
     if !is_app_data_room(before) && !is_app_data_room(after) {
+        if brings_did_webvh(staged) {
+            return Err(CommitRefusal::did_webvh_rule(NOT_AN_APP_DATA_ROOM));
+        }
         return Ok(());
     }
     let tree = staged
@@ -247,14 +271,38 @@ pub fn check_staged_commit(
 }
 
 /// A group this member has just joined, checked against the rules a joiner checks. A room whose state does not live in
-/// the app data dictionary is not checked.
+/// the app data dictionary is refused when its tree holds a `did_webvh` leaf.
 pub fn check_joined(group: &MlsGroup) -> Result<(), &'static str> {
     let context = group.extensions();
+    let tree = group.export_ratchet_tree();
     if !is_app_data_room(context) {
+        if tree
+            .leaves()
+            .any(|leaf| credential::is_did_webvh(leaf.credential()))
+        {
+            return Err(NOT_AN_APP_DATA_ROOM);
+        }
         return Ok(());
     }
-    let tree = group.export_ratchet_tree();
     check_join(context, tree.leaves().map(leaf_parts))
+}
+
+/// A KeyPackage this member is about to add to the room whose GroupContext extensions are `room`: a `did_webvh` one only
+/// to a room whose state lives in the app data dictionary, and only when its log verifies and authorizes its leaf key.
+pub fn check_key_package(
+    room: &Extensions<GroupContext>,
+    key_package: &KeyPackage,
+) -> anyhow::Result<()> {
+    let leaf = key_package.leaf_node();
+    if !credential::is_did_webvh(leaf.credential()) {
+        return Ok(());
+    }
+    anyhow::ensure!(is_app_data_room(room), NOT_AN_APP_DATA_ROOM);
+    anyhow::ensure!(
+        credential::read(leaf.credential(), leaf.signature_key().as_slice()).is_some(),
+        "a did_webvh KeyPackage's log does not verify or authorize its leaf's key"
+    );
+    Ok(())
 }
 
 /// The update to the record a Commit from `before` must carry so that the record after it is the expected one for

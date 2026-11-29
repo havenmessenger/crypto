@@ -315,6 +315,8 @@ pub fn mimi_add_member_commit_pending(
 
     // INV-MLS-002 explicit accept-gate (MIMI foreign-ingest): refuse a foreign-suite KeyPackage.
     crate::suite_policy::gate_inbound_keypackage(&validated_kp)?;
+    #[cfg(feature = "did-webvh")]
+    crate::mimi::didwebvh_rules::check_key_package(opened.group.extensions(), &validated_kp)?;
     #[cfg(not(feature = "virtual-clients"))]
     let (commit, welcome, _group_info) = opened
         .group
@@ -917,17 +919,9 @@ fn validated_key_package(
         .validate(opened.provider.crypto(), ProtocolVersion::Mls10)
         .map_err(|e| anyhow::anyhow!("KeyPackage validation failed: {:?}", e))?;
     crate::suite_policy::gate_inbound_keypackage(&validated_kp)?;
-    // A did_webvh KeyPackage names its member only when its log verifies and authorizes the leaf's key.
+    // A did_webvh KeyPackage goes only into an app data room, and only when its log authorizes the leaf's key.
     #[cfg(feature = "did-webvh")]
-    {
-        let leaf = validated_kp.leaf_node();
-        anyhow::ensure!(
-            !crate::credential::is_did_webvh(leaf.credential())
-                || crate::credential::read(leaf.credential(), leaf.signature_key().as_slice())
-                    .is_some(),
-            "a did_webvh KeyPackage's log does not verify or authorize its leaf's key"
-        );
-    }
+    crate::mimi::didwebvh_rules::check_key_package(opened.group.extensions(), &validated_kp)?;
     Ok(validated_kp)
 }
 
@@ -1025,6 +1019,10 @@ pub fn mimi_process_commit_summarized(
                     }
                 }
             }
+            // A room of this lane holds no did_webvh leaf (`didwebvh_rules`).
+            #[cfg(feature = "did-webvh")]
+            didwebvh_rules::check_staged_commit(&group, &staged, provider.crypto())
+                .map_err(anyhow::Error::new)?;
             // A member's renewed leaf keeps its credential identity (`leaf_succession`).
             crate::mls::leaf_succession::require_leaf_identity_kept(
                 &group,

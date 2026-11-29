@@ -22,6 +22,14 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
   - **KeyPackages:** a `did_webvh` KeyPackage is added only when its log verifies and authorizes its leaf key.
   - **Member listings:** `list_members_with_indices` and a pending commit's summary name a `did_webvh` member by its
     SCID (`credential::identity_bytes`). Other credentials are unchanged.
+  - **Groups without an app data dictionary** (the native lane's, and the MIMI lane's AppSync rooms) can't name the
+    record, so they take no `did_webvh` leaf. Their receive paths (`mls_process_commit`, `mls_process_commit_appsync`
+    and its variants) refuse a commit that brings one in, by an Add, an Update or the committer's path. Their joins
+    (`process_welcome`, `complete_welcome`) refuse a tree that holds one, and their add functions refuse a `did_webvh`
+    KeyPackage. Only the leaves a commit brings are read, so these rooms do no extra work.
+  - **API addition:** `mimi_process_commit_app_data_with` takes a `SuccessorRule` from the caller (`Fleet` for a room its
+    members order). `mimi_process_commit_app_data` keeps `Mimi`. **API change:** `mimi_process_commit_app_data_summarized`
+    takes the rule after `resolve`.
 
   The tests run the reference implementation's commit and join vectors through the rules, and drive app data rooms of
   `did_webvh` members through each path: a missing record update, a device its SCID's recorded head no longer

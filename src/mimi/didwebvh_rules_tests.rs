@@ -615,3 +615,182 @@ fn a_room_with_did_webvh_members_that_does_not_name_the_record_is_refused() {
         check_joined(&bob_member.group).expect_err("PLANT-CONTEXT: Bob's join is refused");
     assert!(refused.contains("app_components"), "{refused}");
 }
+
+// A group without an app data dictionary (the native lane's, or the MIMI lane's AppSync rooms) cannot name the
+// did_webvh record, so it takes no did_webvh leaf: not by a Commit, not by a Welcome, and the crate adds none to it.
+
+/// A group of Alice (device 10) and Bob (device 20), both Basic, with no app data dictionary, whose members' leaves
+/// would support a did_webvh credential: each one's view of it.
+fn appsync_room() -> (Member, Member) {
+    let basic =
+        |name: &str| -> Credential { BasicCredential::new(name.as_bytes().to_vec()).into() };
+    let alice_provider = OpenMlsRustCrypto::default();
+    let alice_signer = signer(10);
+    let config = MlsGroupCreateConfig::builder()
+        .ciphersuite(SUITE)
+        .capabilities(capabilities())
+        .use_ratchet_tree_extension(true)
+        .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
+        .build();
+    let mut alice_group = MlsGroup::new(
+        &alice_provider,
+        &alice_signer,
+        &config,
+        with_key(basic("alice"), 10),
+    )
+    .unwrap();
+    let (bob_package, bob_provider) = key_package(basic("bob"), 20);
+    let (_, welcome, _) = alice_group
+        .add_members(
+            &alice_provider,
+            &alice_signer,
+            &[bob_package.key_package().clone()],
+        )
+        .unwrap();
+    alice_group.merge_pending_commit(&alice_provider).unwrap();
+    let welcome =
+        MlsMessageIn::tls_deserialize_exact(welcome.tls_serialize_detached().unwrap()).unwrap();
+    let MlsMessageBodyIn::Welcome(welcome) = welcome.extract() else {
+        panic!("a Welcome");
+    };
+    let join = MlsGroupJoinConfig::builder()
+        .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
+        .build();
+    let bob_group = StagedWelcome::new_from_welcome(&bob_provider, &join, welcome, None)
+        .unwrap()
+        .into_group(&bob_provider)
+        .unwrap();
+    (
+        Member {
+            provider: alice_provider,
+            signer: alice_signer,
+            group: alice_group,
+            seed: 10,
+        },
+        Member {
+            provider: bob_provider,
+            signer: signer(20),
+            group: bob_group,
+            seed: 20,
+        },
+    )
+}
+
+fn carol() -> (KeyPackageBundle, OpenMlsRustCrypto) {
+    key_package(
+        of(&log(
+            "carol",
+            3,
+            &[device(30)],
+            &["mimi://example.com/u/carol"],
+        )),
+        30,
+    )
+}
+
+fn words<T>(answer: anyhow::Result<T>) -> String {
+    answer.err().map_or_else(String::new, |e| format!("{e:#}"))
+}
+
+#[test]
+fn a_group_without_app_data_takes_no_commit_adding_a_did_webvh_member() {
+    let (mut alice, bob) = appsync_room();
+    let (carol, _) = carol();
+    let commit = raw_add(&mut alice, &carol);
+    for (path, refused) in [
+        (
+            "appsync",
+            words(crate::mimi::mls_process_commit_appsync(
+                state_of(&bob),
+                Vec::new(),
+                commit.clone(),
+            )),
+        ),
+        (
+            "native",
+            words(crate::mls::groups::mls_process_commit(
+                state_of(&bob),
+                Vec::new(),
+                commit.clone(),
+            )),
+        ),
+    ] {
+        assert!(
+            refused.contains(super::NOT_AN_APP_DATA_ROOM),
+            "PLANT-APPSYNC-ADD: {path}: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_welcome_into_a_group_without_app_data_holding_a_did_webvh_member_is_refused() {
+    let (mut alice, _) = appsync_room();
+    let (carol, carol_provider) = carol();
+    let (_, welcome, _) = alice
+        .group
+        .add_members(
+            &alice.provider,
+            &alice.signer,
+            &[carol.key_package().clone()],
+        )
+        .unwrap();
+    alice.group.merge_pending_commit(&alice.provider).unwrap();
+    let welcome = welcome.tls_serialize_detached().unwrap();
+    let tree = alice
+        .group
+        .export_ratchet_tree()
+        .tls_serialize_detached()
+        .unwrap();
+    let bundle = bundle_of(30, Some(carol), Some(&carol_provider));
+
+    let prepared = crate::mimi::prepare_welcome_retirement(
+        welcome.clone(),
+        bundle.clone(),
+        Vec::new(),
+        String::new(),
+    )
+    .unwrap();
+    assert!(
+        matches!(crate::mimi::complete_welcome(prepared),
+            Err(crate::mimi::MimiWelcomeError::Spent { reason, .. }) if reason.contains(super::NOT_AN_APP_DATA_ROOM)),
+        "PLANT-APPSYNC-JOIN: the MIMI lane's join"
+    );
+    let native =
+        crate::mls::groups::process_welcome(serde_json::to_vec(&(welcome, tree)).unwrap(), bundle);
+    let refused = words(native);
+    assert!(
+        refused.contains(super::NOT_AN_APP_DATA_ROOM),
+        "PLANT-NATIVE-JOIN: {refused:?}"
+    );
+}
+
+#[test]
+fn the_crate_adds_no_did_webvh_member_to_a_group_without_app_data() {
+    let (alice, _) = appsync_room();
+    let (carol, _) = carol();
+    let bytes = key_package_bytes(&carol);
+    for (path, refused) in [
+        (
+            "native",
+            words(crate::mls::groups::add_member(
+                state_of(&alice),
+                bundle_of(10, None, None),
+                bytes.clone(),
+            )),
+        ),
+        (
+            "appsync",
+            words(crate::mimi::mimi_add_member_commit_appsync(
+                state_of(&alice),
+                bundle_of(10, None, None),
+                bytes.clone(),
+                Vec::new(),
+            )),
+        ),
+    ] {
+        assert!(
+            refused.contains(super::NOT_AN_APP_DATA_ROOM),
+            "PLANT-APPSYNC-SEND: {path}: {refused:?}"
+        );
+    }
+}

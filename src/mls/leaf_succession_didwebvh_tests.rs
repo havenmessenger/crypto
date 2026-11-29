@@ -3,7 +3,8 @@
 //! member's MIMI URI for the first time; one whose leaf carries a log of another SCID naming the same user, a log that
 //! renames the user or drops the URI, or a key the new log does not authorize is refused, each with the refusal's
 //! `Credential` reason. The rule itself is `crate::credential::is_valid_fleet_successor`; these tests show the receive
-//! path applies it, reading each leaf with its own signature key.
+//! path applies it, reading each leaf with its own signature key, and that an app data room's receive function holds a
+//! renewal to its caller's rule. A group without an app data dictionary takes no did_webvh leaf at all.
 
 use mls_didwebvh::controller::DidLog;
 use mls_didwebvh::CodePoints;
@@ -312,40 +313,72 @@ fn path_answer<T>(answer: anyhow::Result<T>) -> PathAnswer {
     })
 }
 
-/// Alice's renewal through the native lane's receive function, the MIMI lane's, and the MIMI lane's with each rule.
+/// Alice's renewal in an app data room through the room's receive function: by default, and with each rule.
 struct Paths {
-    native: PathAnswer,
-    mimi: PathAnswer,
-    mimi_fleet: PathAnswer,
-    mimi_mimi: PathAnswer,
+    app_data: PathAnswer,
+    app_data_fleet: PathAnswer,
+    app_data_mimi: PathAnswer,
+}
+
+fn keep(
+    _: u16,
+    before: Option<&[u8]>,
+    _: &[crate::mimi::app_data::Change<'_>],
+) -> anyhow::Result<Option<Vec<u8>>> {
+    Ok(before.map(<[u8]>::to_vec))
 }
 
 fn through_every_path(alice_log: &DidLog, credential: &Credential, new_seed: u8) -> Paths {
-    let (bob, commit) = alices_renewal(alice_log, credential.clone(), new_seed, Room::Plain);
+    let (bob, commit) = alices_renewal(alice_log, credential.clone(), new_seed, Room::AppData);
     let state = state_of(&bob);
     let with = |rule| {
-        path_answer(crate::mimi::mls_process_commit_appsync_with(
+        path_answer(crate::mimi::app_data::mimi_process_commit_app_data_with(
             state.clone(),
             Vec::new(),
             commit.clone(),
-            crate::mls::JoinLifetimes::Verify,
+            &keep,
             rule,
         ))
     };
     Paths {
-        native: path_answer(crate::mls::groups::mls_process_commit(
+        app_data: path_answer(crate::mimi::app_data::mimi_process_commit_app_data(
             state.clone(),
             Vec::new(),
             commit.clone(),
+            &keep,
         )),
-        mimi: path_answer(crate::mimi::mls_process_commit_appsync(
-            state.clone(),
-            Vec::new(),
-            commit.clone(),
-        )),
-        mimi_fleet: with(SuccessorRule::Fleet),
-        mimi_mimi: with(SuccessorRule::Mimi),
+        app_data_fleet: with(SuccessorRule::Fleet),
+        app_data_mimi: with(SuccessorRule::Mimi),
     }
+}
+
+/// Alice's renewal in a group that keeps no app data dictionary, through the native lane's receive function and the
+/// MIMI lane's, by default and with the fleet rule: each one's refusal words.
+fn outside_app_data(alice_log: &DidLog, credential: &Credential, new_seed: u8) -> Vec<String> {
+    let (bob, commit) = alices_renewal(alice_log, credential.clone(), new_seed, Room::Plain);
+    let state = state_of(&bob);
+    let words =
+        |answer: anyhow::Result<()>| answer.err().map_or_else(String::new, |e| format!("{e:#}"));
+    vec![
+        words(
+            crate::mls::groups::mls_process_commit(state.clone(), Vec::new(), commit.clone())
+                .map(|_| ()),
+        ),
+        words(
+            crate::mimi::mls_process_commit_appsync(state.clone(), Vec::new(), commit.clone())
+                .map(|_| ()),
+        ),
+        words(
+            crate::mimi::mls_process_commit_appsync_with(
+                state,
+                Vec::new(),
+                commit,
+                crate::mls::JoinLifetimes::Verify,
+                SuccessorRule::Fleet,
+            )
+            .map(|_| ()),
+        ),
+    ]
 }
 
 const REFUSED: PathAnswer = Err(Some(CommitRefusalReason::Credential));
@@ -440,21 +473,16 @@ fn a_first_naming_is_taken_where_members_order_commits_and_refused_where_a_hub_d
     let named = append_naming(&v1, 1, &[device(10)], &[ALICE]);
     let paths = through_every_path(&v1, &named, 10);
     assert_eq!(
-        paths.native,
-        Ok(()),
-        "PLANT-PATH-NATIVE: the native lane takes a first naming"
+        paths.app_data, REFUSED,
+        "PLANT-PATH-APP-DATA: the app data room's default, a hub's rule, refuses it"
     );
     assert_eq!(
-        paths.mimi, REFUSED,
-        "PLANT-PATH-MIMI: the MIMI lane's default refuses it"
-    );
-    assert_eq!(
-        paths.mimi_fleet,
+        paths.app_data_fleet,
         Ok(()),
         "PLANT-PATH-WITH: the caller's fleet rule takes it"
     );
     assert_eq!(
-        paths.mimi_mimi, REFUSED,
+        paths.app_data_mimi, REFUSED,
         "PLANT-PATH-WITH: the caller's MIMI rule refuses it"
     );
 }
@@ -467,10 +495,9 @@ fn a_rename_or_another_scid_is_refused_on_every_path() {
     for (what, credential) in [("a rename", renamed), ("another SCID", impostor)] {
         let paths = through_every_path(&v1, &credential, 10);
         for (path, answer) in [
-            ("native", paths.native),
-            ("mimi", paths.mimi),
-            ("mimi with fleet", paths.mimi_fleet),
-            ("mimi with mimi", paths.mimi_mimi),
+            ("app data", paths.app_data),
+            ("app data with fleet", paths.app_data_fleet),
+            ("app data with mimi", paths.app_data_mimi),
         ] {
             assert_eq!(answer, REFUSED, "{what} through {path}");
         }
@@ -482,44 +509,21 @@ fn a_kept_uri_renewal_is_taken_on_every_path() {
     let v1 = log("alice", 1, &[device(10)], &[ALICE]);
     let v2 = of(&appended(&v1, 1, &[device(10), device(11)]));
     let paths = through_every_path(&v1, &v2, 11);
-    assert_eq!(paths.native, Ok(()));
-    assert_eq!(paths.mimi, Ok(()));
-    assert_eq!(paths.mimi_fleet, Ok(()));
-    assert_eq!(paths.mimi_mimi, Ok(()));
+    assert_eq!(paths.app_data, Ok(()));
+    assert_eq!(paths.app_data_fleet, Ok(()));
+    assert_eq!(paths.app_data_mimi, Ok(()));
 }
 
-/// Alice's renewal through the app data room's receive function.
-fn through_the_app_data_path(
-    alice_log: &DidLog,
-    credential: Credential,
-    new_seed: u8,
-) -> PathAnswer {
-    let (bob, commit) = alices_renewal(alice_log, credential, new_seed, Room::AppData);
-    let keep = |_: u16, before: Option<&[u8]>, _: &[crate::mimi::app_data::Change<'_>]| {
-        Ok(before.map(<[u8]>::to_vec))
-    };
-    path_answer(crate::mimi::app_data::mimi_process_commit_app_data(
-        state_of(&bob),
-        Vec::new(),
-        commit,
-        &keep,
-    ))
-}
-
+/// A group that keeps no app data dictionary cannot name the did_webvh record, so a renewal bringing a did_webvh leaf
+/// into it is refused on every path, whatever the successor rule.
 #[test]
-fn the_app_data_path_holds_a_renewal_to_the_mimi_rule() {
+fn a_did_webvh_renewal_outside_an_app_data_room_is_refused_on_every_path() {
     let v1 = log("alice", 1, &[device(10)], &[ALICE]);
     let v2 = of(&appended(&v1, 1, &[device(10), device(11)]));
-    assert_eq!(
-        through_the_app_data_path(&v1, v2, 11),
-        Ok(()),
-        "a kept URI is taken"
-    );
-    let unnamed = log("alice", 1, &[device(10)], &[]);
-    let named = append_naming(&unnamed, 1, &[device(10)], &[ALICE]);
-    assert_eq!(
-        through_the_app_data_path(&unnamed, named, 10),
-        REFUSED,
-        "PLANT-PATH-APP-DATA: a first naming in a hub-ordered room"
-    );
+    for words in outside_app_data(&v1, &v2, 11) {
+        assert!(
+            words.contains(crate::mimi::didwebvh_rules::NOT_AN_APP_DATA_ROOM),
+            "PLANT-OUTSIDE-APP-DATA: {words:?}"
+        );
+    }
 }

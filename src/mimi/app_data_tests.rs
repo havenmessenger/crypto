@@ -809,8 +809,14 @@ fn a_summarized_commit_says_what_it_did() {
     )
     .unwrap();
     let commit = pending.commit().to_vec();
-    let (bob_state, sender, summary) =
-        mimi_process_commit_app_data_summarized(bob_state, bob, commit, &append).unwrap();
+    let (bob_state, sender, summary) = mimi_process_commit_app_data_summarized(
+        bob_state,
+        bob,
+        commit,
+        &append,
+        crate::credential::SuccessorRule::Mimi,
+    )
+    .unwrap();
     let view = crate::mimi::view::mimi_group_view(&bob_state).unwrap();
     assert_eq!(
         summary.epoch, view.epoch,

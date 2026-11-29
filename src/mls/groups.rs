@@ -446,6 +446,8 @@ pub fn add_member_pending(
     // INV-MLS-002 explicit accept-gate: refuse a foreign-suite KeyPackage before openmls HPKE-seals
     // the Welcome to it. validate() above is signature-only (no AEAD); this gates the suite.
     crate::suite_policy::gate_inbound_keypackage(&validated_kp)?;
+    #[cfg(feature = "did-webvh")]
+    crate::mimi::didwebvh_rules::check_key_package(opened.group.extensions(), &validated_kp)?;
     #[cfg(not(feature = "virtual-clients"))]
     let (commit, welcome, _group_info) = opened
         .group
@@ -557,6 +559,8 @@ pub fn add_members_bulk_pending(
         // INV-MLS-002 explicit accept-gate: refuse any foreign-suite KeyPackage in the batch
         // before openmls HPKE-seals to it.
         crate::suite_policy::gate_inbound_keypackage(&validated_kp)?;
+        #[cfg(feature = "did-webvh")]
+        crate::mimi::didwebvh_rules::check_key_package(opened.group.extensions(), &validated_kp)?;
         validated_kps.push(validated_kp);
     }
     #[cfg(not(feature = "virtual-clients"))]
@@ -1054,6 +1058,9 @@ pub fn process_welcome_with(
     let group = staged_join
         .into_group(&provider)
         .map_err(|e| anyhow::anyhow!("Error joining group: {:?}", e))?;
+    // A native group holds no did_webvh leaf (`crate::mimi::didwebvh_rules`).
+    #[cfg(feature = "did-webvh")]
+    crate::mimi::didwebvh_rules::check_joined(&group).map_err(|why| anyhow::anyhow!(why))?;
 
     // Export the post-join storage: the group secrets the caller persists to operate the group.
     // The consumed KeyPackage is already absent here - OpenMLS deleted it during the join.
@@ -1115,6 +1122,10 @@ pub fn mls_process_commit(
     let sender = crate::mls::authenticated_sender(&group, &processed)?;
     match processed.into_content() {
         ProcessedMessageContent::StagedCommitMessage(staged) => {
+            // A native group holds no did_webvh leaf (`crate::mimi::didwebvh_rules`).
+            #[cfg(feature = "did-webvh")]
+            crate::mimi::didwebvh_rules::check_staged_commit(&group, &staged, provider.crypto())
+                .map_err(anyhow::Error::new)?;
             // A member's renewed leaf keeps its credential identity (`leaf_succession`).
             // The native lane's members order its commits among themselves.
             crate::mls::leaf_succession::require_leaf_identity_kept(

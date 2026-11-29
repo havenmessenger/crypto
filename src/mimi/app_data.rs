@@ -648,22 +648,46 @@ pub fn mimi_process_commit_app_data(
     commit_bytes: Vec<u8>,
     resolve: Resolve<'_>,
 ) -> anyhow::Result<(Vec<u8>, crate::mls::AuthenticatedSender)> {
+    mimi_process_commit_app_data_with(
+        group_state_bytes,
+        bundle_bytes,
+        commit_bytes,
+        resolve,
+        crate::credential::SuccessorRule::Mimi,
+    )
+}
+
+/// [`mimi_process_commit_app_data`], holding each renewed leaf to `successor`: a room whose hub orders its commits takes
+/// [`SuccessorRule::Mimi`], as [`mimi_process_commit_app_data`] does; a room whose members order them takes
+/// [`SuccessorRule::Fleet`].
+///
+/// [`SuccessorRule::Mimi`]: crate::credential::SuccessorRule::Mimi
+/// [`SuccessorRule::Fleet`]: crate::credential::SuccessorRule::Fleet
+pub fn mimi_process_commit_app_data_with(
+    group_state_bytes: Vec<u8>,
+    bundle_bytes: Vec<u8>,
+    commit_bytes: Vec<u8>,
+    resolve: Resolve<'_>,
+    successor: crate::credential::SuccessorRule,
+) -> anyhow::Result<(Vec<u8>, crate::mls::AuthenticatedSender)> {
     let (state, sender, _) = mimi_process_commit_app_data_summarized(
         group_state_bytes,
         bundle_bytes,
         commit_bytes,
         resolve,
+        successor,
     )?;
     Ok((state, sender))
 }
 
-/// [`mimi_process_commit_app_data`], also returning what the commit did ([`super::view::MimiCommitSummary`]): the
+/// [`mimi_process_commit_app_data_with`], also returning what the commit did ([`super::view::MimiCommitSummary`]): the
 /// epoch it moved the group to, its committer, its proposals by type and whether it carried a path.
 pub fn mimi_process_commit_app_data_summarized(
     group_state_bytes: Vec<u8>,
     bundle_bytes: Vec<u8>,
     commit_bytes: Vec<u8>,
     resolve: Resolve<'_>,
+    successor: crate::credential::SuccessorRule,
 ) -> anyhow::Result<(
     Vec<u8>,
     crate::mls::AuthenticatedSender,
@@ -710,13 +734,12 @@ pub fn mimi_process_commit_app_data_summarized(
     #[cfg(feature = "did-webvh")]
     super::didwebvh_rules::check_staged_commit(&group, &staged_commit, provider.crypto())
         .map_err(anyhow::Error::new)?;
-    // A member's renewed leaf keeps its credential identity (`leaf_succession`).
-    // An app data room's hub orders its commits.
+    // A member's renewed leaf keeps its credential identity (`leaf_succession`), under the caller's rule.
     crate::mls::leaf_succession::require_leaf_identity_kept(
         &group,
         &staged_commit,
         openmls::prelude::LeafNodeIndex::new(sender.leaf_index),
-        crate::credential::SuccessorRule::Mimi,
+        successor,
     )
     .map_err(anyhow::Error::new)?;
     let summary = super::view::commit_summary(&staged_commit, sender.leaf_index);
