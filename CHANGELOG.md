@@ -5,6 +5,10 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- Tests only: `tests/vectors/didwebvh/answers.txt` records this crate's answer to every `did_webvh` vector, one line
+  per case, and `uri_successors.json` adds four renewals whose logs name a `mimi:` URI. The tests hold the reader and
+  the group rules to the file. The same file, byte for byte, holds the interop repository's hub reader to the same
+  answers, and CI checks the two copies against each other (`scripts/check_didwebvh_shared_answers.sh`).
 - With `did-webvh`, the `did_webvh` credential's group rules (draft-atwood-mls-didwebvh-credential §The Heads Component,
   §Group Consistency Rules) hold in MIMI rooms whose state lives in the app data dictionary:
   - **The record:** the `did_webvh_heads` component (the `mls-didwebvh` code points) is resolved by the crate itself,

@@ -55,6 +55,9 @@ jobs:
       - name: clippy and test with did-webvh
         # The did_webvh credential (with mimi-app-data, which it needs) is linted and tested in its own state.
         run: cargo clippy --lib --features did-webvh -- -D warnings && cargo test --features did-webvh
+      - name: the did_webvh shared answers match the interop repository's copy
+        # Each repository's tests hold its own reader to its copy of the answers; this keeps the two copies one file.
+        run: bash scripts/check_didwebvh_shared_answers.sh
       - name: clippy and test with virtual-clients
         # Under openmls's virtual-clients draft every send goes through src/mls/single_sender.rs; lint and test that
         # state, alone and with did-webvh.

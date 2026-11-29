@@ -153,3 +153,7 @@ mod tests;
 #[cfg(test)]
 #[path = "did_webvh_vectors_tests.rs"]
 mod vectors_tests;
+
+#[cfg(test)]
+#[path = "did_webvh_answers_tests.rs"]
+mod answers_tests;

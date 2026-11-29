@@ -1,0 +1,106 @@
+# Answers to tests/vectors/didwebvh, one line per case; see its PROVENANCE.
+log	alice-v1	verified	QmPr63Sq6NaUJW4UAb1bXzQx9GBQbMseVWdUuxNbBCwK2Y	-	ead08109fe74d4ca6c056d71749aba85155d354d6e33c3ec8423f12a0001a89f
+log	alice-v2	verified	QmPr63Sq6NaUJW4UAb1bXzQx9GBQbMseVWdUuxNbBCwK2Y	-	69a9a9686fc402fd543efbebe0e9eff7f401d118f2b4eb03e693887aad73a351,ead08109fe74d4ca6c056d71749aba85155d354d6e33c3ec8423f12a0001a89f
+log	alice-v3	verified	QmPr63Sq6NaUJW4UAb1bXzQx9GBQbMseVWdUuxNbBCwK2Y	-	ead08109fe74d4ca6c056d71749aba85155d354d6e33c3ec8423f12a0001a89f
+log	alice-v3b	verified	QmPr63Sq6NaUJW4UAb1bXzQx9GBQbMseVWdUuxNbBCwK2Y	-	65ca2248dcb6afdefbc2f20a853483a4d46208fc2b7348eba64a5bbf53fca59c,69a9a9686fc402fd543efbebe0e9eff7f401d118f2b4eb03e693887aad73a351,ead08109fe74d4ca6c056d71749aba85155d354d6e33c3ec8423f12a0001a89f
+log	alice-v4b	verified	QmPr63Sq6NaUJW4UAb1bXzQx9GBQbMseVWdUuxNbBCwK2Y	-	65ca2248dcb6afdefbc2f20a853483a4d46208fc2b7348eba64a5bbf53fca59c
+log	bob-v1	verified	QmeBPwefm8w39TwKHwvWkTnA5kDssmdjbuhMvCqzcQS3hs	-	ac773001cd45c52c44c86b73debcd7f1370b9c335e9f37ad26d58864b30d887a
+log	bob-v2	verified	QmeBPwefm8w39TwKHwvWkTnA5kDssmdjbuhMvCqzcQS3hs	-	91357d2c7bac2ce60bb9d0aa8ce95b5bfb149edbb2a1a4c5e19adf891b0ecf6f,ac773001cd45c52c44c86b73debcd7f1370b9c335e9f37ad26d58864b30d887a
+log	carol-v1-witnessed	verified	QmU56oCVjVDHvKDjEeUyQg6ztVn1sLk1w6UbmjVzodFiNv	-	217df32f5907564bac8b0c83ae1fbca5dcb91fca3db5f707124fda253fd1a679
+log	carol-v1-bad-proof-ignored	verified	QmU56oCVjVDHvKDjEeUyQg6ztVn1sLk1w6UbmjVzodFiNv	-	217df32f5907564bac8b0c83ae1fbca5dcb91fca3db5f707124fda253fd1a679
+log	carol-v1-extra-version-ignored	verified	QmU56oCVjVDHvKDjEeUyQg6ztVn1sLk1w6UbmjVzodFiNv	-	217df32f5907564bac8b0c83ae1fbca5dcb91fca3db5f707124fda253fd1a679
+log	future-version-time	verified	QmWNhssHHDhgNj7KqXav1mMQTsZyQNQ14n8j7WQ2JMeuCa	-	88b4fdec155ea8a2f7e4eefecb484547b4d0b1ae863e0f424d6138cb28553e87
+log	dave-authorized-keys	verified	QmbG4BqZ53EoEjmBisTbYF1yYYt2sBDHM8inHXgBDFRtgS	-	3fe6fd18cb0cb12a5b430af40049856f73ee6c0ee520f265a98635a01811a639,9f7de7d74526e124856b16e12547ee6faf4147254e442b1144db58e37e7d7835,ae40fd34d3ee828d78f87936a16d4abe08a4eca22673fa63e847e055b61d5008
+log	tampered-entry	refused	-	-	-
+log	wrong-signer	refused	-	-	-
+log	uncommitted-update-key	refused	-	-	-
+log	version-time-not-increasing	refused	-	-	-
+log	method-0.5	refused	-	-	-
+log	deactivated-head	refused	-	-	-
+log	after-deactivation	refused	-	-	-
+log	witness-threshold-not-met	refused	-	-	-
+log	witness-bad-proof-not-counted	refused	-	-	-
+log	witness-file-missing	refused	-	-	-
+log	no-final-lf	refused	-	-	-
+log	crlf	refused	-	-	-
+log	blank-line	refused	-	-	-
+log	fractional-version-time	refused	-	-	-
+log	offset-version-time	refused	-	-	-
+log	leading-zero-version	refused	-	-	-
+log	null-parameter	refused	-	-	-
+log	proof-not-array	refused	-	-	-
+log	two-proofs	refused	-	-	-
+log	duplicate-member	refused	-	-	-
+log	noncharacter	refused	-	-	-
+log	percent-encoded-idn	refused	-	-	-
+log	port-in-domain	refused	-	-	-
+log	unexpected-witness-file	refused	-	-	-
+log	empty-log	refused	-	-	-
+dif	basic-create	verified	QmUy89VrfryQ254CeHZzQfmcKqByPoKNGqYykP3SeXuegQ	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29
+dif	basic-update	verified	QmUy89VrfryQ254CeHZzQfmcKqByPoKNGqYykP3SeXuegQ	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29
+dif	deactivate	refused	-	-	-
+dif	key-rotation	verified	QmUy89VrfryQ254CeHZzQfmcKqByPoKNGqYykP3SeXuegQ	-	7422b9887598068e32c4448a949adb290d0f4e35b9e01b0ee5f1a1e600fe2674
+dif	multi-update	verified	QmUy89VrfryQ254CeHZzQfmcKqByPoKNGqYykP3SeXuegQ	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29
+dif	multiple-update-keys	verified	QmP3WFXAfND3yLL3eXZHvCNZaNRGaZzxU8i5rjVPS73i6L	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29,7422b9887598068e32c4448a949adb290d0f4e35b9e01b0ee5f1a1e600fe2674
+dif	negative-cross-did-witness-replay	refused	-	-	-
+dif	negative-did-key-body-fragment-mismatch	refused	-	-	-
+dif	negative-duplicate-witness-ids	refused	-	-	-
+dif	negative-fragment-leaks-into-domain	refused	-	-	-
+dif	negative-lowercase-pct-port-ip	refused	-	-	-
+dif	negative-path-traversal-did	refused	-	-	-
+dif	negative-pct-encoded-ip-host	refused	-	-	-
+dif	negative-pct-encoded-traversal	refused	-	-	-
+dif	negative-portable-scid-swap	refused	-	-	-
+dif	negative-pre-rotation-omit-updatekeys	refused	-	-	-
+dif	negative-scid-mismatch-genesis	refused	-	-	-
+dif	negative-unknown-method-version	refused	-	-	-
+dif	negative-versiontime-future	refused	-	-	-
+dif	negative-versiontime-non-monotonic	refused	-	-	-
+dif	negative-witness-update-threshold-not-met	refused	-	-	-
+dif	negative-wrong-cryptosuite	refused	-	-	-
+dif	negative-zero-witness-threshold	refused	-	-	-
+dif	portable	verified	QmfG1Dx5wj8zxVVkdTcD81teRgV5DLuQcUvzizd75x8Zxd	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29
+dif	portable-move	verified	QmfG1Dx5wj8zxVVkdTcD81teRgV5DLuQcUvzizd75x8Zxd	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29
+dif	pre-rotation	verified	QmVo7guGd8Fq4vGmCTcAuZWBFw8ipW8HNoJ8g7XFKmP4bS	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29
+dif	pre-rotation-consume	verified	QmVo7guGd8Fq4vGmCTcAuZWBFw8ipW8HNoJ8g7XFKmP4bS	-	f381626e41e7027ea431bfe3009e94bdd25a746beec468948d6c3c7c5dc9a54b
+dif	services	verified	QmUy89VrfryQ254CeHZzQfmcKqByPoKNGqYykP3SeXuegQ	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29
+dif	witness-threshold	verified	QmZTne7vT227kcwn27tt1rSPvPKy1iQs6SgJA8dhwJBnbS	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29
+dif	witness-update	verified	QmR72NXg5DyrNL1PXwk4kiZEJxS1RJxvFEtSu9wPSZkp1u	-	4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29
+binding	alice-v2	69a9a9686fc402fd543efbebe0e9eff7f401d118f2b4eb03e693887aad73a351	bound
+binding	alice-v3	69a9a9686fc402fd543efbebe0e9eff7f401d118f2b4eb03e693887aad73a351	unbound
+binding	bob-v1	ead08109fe74d4ca6c056d71749aba85155d354d6e33c3ec8423f12a0001a89f	unbound
+binding	dave-authorized-keys	ca9f03c30d9aaccae33044b6e9e8272ec01c69e686ed78368ac524668555e684	unbound
+successor	alice-v1	alice-v2	credential:yes	mimi:no
+successor	alice-v1	alice-v1	credential:yes	mimi:no
+successor	alice-v2	alice-v1	credential:no	mimi:no
+successor	alice-v3	alice-v3b	credential:no	mimi:no
+successor	alice-v1	bob-v1	credential:no	mimi:no
+successor-uri	uri-kept	credential:yes	mimi:yes
+successor-uri	uri-renamed	credential:yes	mimi:no
+successor-uri	uri-first-named	credential:yes	mimi:no
+successor-uri	uri-dropped	credential:yes	mimi:no
+commit	first-device	accepted
+commit	missing-extension	refused:extension-mismatch
+commit	add-device-raises-head	accepted
+commit	add-device-without-raising	refused:extension-mismatch
+commit	revocation-removes-device	accepted
+commit	revocation-keeps-device	refused:unauthorized
+commit	stale-key-package	refused:unauthorized
+commit	record-outlives-devices	refused:unauthorized
+commit	never-backwards	refused:extension-mismatch
+commit	older-credential-still-authorized	accepted
+commit	entry-never-removed	refused:extension-mismatch
+commit	entry-kept-without-leaves	accepted
+commit	fork-at-same-height	refused:consistency
+commit	fork-against-record	refused:consistency
+commit	newer-fork-lacks-reference	refused:newest-lacks-reference
+commit	new-scid-two-forks	refused:consistency
+commit	two-users	accepted
+join	welcome-valid	accepted
+join	welcome-older-credential	accepted
+join	welcome-entry-without-leaves	accepted
+join	welcome-leaf-newer-than-record	refused:newer-than-recorded
+join	welcome-keys-mismatch	refused:keys-mismatch
+join	welcome-missing-entry	refused:missing-entry
+join	welcome-revoked-device	refused:unauthorized
+join	welcome-fork	refused:consistency

@@ -19,6 +19,8 @@ paths = [
     # their SHA-256 records show; nothing outside the tests uses any of them.
     '''tests/vectors/didwebvh/vectors\.json$''',
     '''tests/vectors/didwebvh/dif/[a-z0-9-]+/did\.jsonl$''',
+    # Renewal cases for the shared answers: did_webvh logs and leaf keys made for these cases only (see its PROVENANCE).
+    '''tests/vectors/didwebvh/uri_successors\.json$''',
 ]
 
 # Cargo lockfiles stay scanned. The default generic-api-key rule reads the dependency name `libcrux-secrets`, with the
