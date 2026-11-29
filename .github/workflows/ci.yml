@@ -117,6 +117,14 @@ jobs:
         run: |
           cargo install cargo-deny --locked --version 0.20.2
           cargo deny --locked check -D unknown-advisory -D advisory-not-detected advisories
+      - name: cargo-deny bans
+        # The versions deny.toml refuses outright, such as a curve25519-dalek 5.x before its RUSTSEC-2026-0620 fix.
+        run: cargo deny --locked check bans
+      - name: native toolchain stable, nightly only for wasm32
+        # The premise of the RUSTSEC-2026-0620 ignore: curve25519-dalek 4.x builds its AVX-512 backend only on nightly.
+        run: |
+          python3 scripts/check_toolchain_stable.py --self-test
+          python3 scripts/check_toolchain_stable.py
       - name: ignore conditions
         run: |
           python3 scripts/check_advisory_conditions.py --self-test
