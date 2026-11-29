@@ -259,6 +259,16 @@ pub fn encrypt_message(
     bundle_bytes: Vec<u8>,
     message_bytes: Vec<u8>,
 ) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
+    encrypt_with(group_state_bytes, bundle_bytes, message_bytes, &[])
+}
+
+/// [`encrypt_message`], carrying `authenticated_data` in the message's framing (empty for none).
+pub(crate) fn encrypt_with(
+    group_state_bytes: Vec<u8>,
+    bundle_bytes: Vec<u8>,
+    message_bytes: Vec<u8>,
+    authenticated_data: &[u8],
+) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
     // Wrap both owned secret-bearing inputs on entry (see
     // regenerate_key_package's comment). message_bytes is the application plaintext being
     // encrypted, not MLS key material.
@@ -275,7 +285,13 @@ pub fn encrypt_message(
         *values = mem::take(&mut state.storage_map).into_iter().collect();
     }
 
-    let ciphertext = encrypt_in(&provider, &state.group_id, &bundle_bytes, &message_bytes)?;
+    let ciphertext = encrypt_in_with(
+        &provider,
+        &state.group_id,
+        &bundle_bytes,
+        &message_bytes,
+        authenticated_data,
+    )?;
 
     // Export updated storage
     let new_storage_map = {
@@ -300,6 +316,18 @@ pub(crate) fn encrypt_in(
     bundle_bytes: &[u8],
     message: &[u8],
 ) -> anyhow::Result<Vec<u8>> {
+    encrypt_in_with(provider, group_id, bundle_bytes, message, &[])
+}
+
+/// [`encrypt_in`], carrying `authenticated_data` in the message's framing. Empty data sets nothing, so such a message
+/// is framed exactly as one made without it.
+pub(crate) fn encrypt_in_with(
+    provider: &OpenMlsRustCrypto,
+    group_id: &[u8],
+    bundle_bytes: &[u8],
+    message: &[u8],
+    authenticated_data: &[u8],
+) -> anyhow::Result<Vec<u8>> {
     let mut identity: IdentityBundle = serde_json::from_slice(bundle_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {:?}", e))?;
 
@@ -313,15 +341,20 @@ pub(crate) fn encrypt_in(
         .map_err(|e| anyhow::anyhow!("Error loading group: {:?}", e))?
         .ok_or_else(|| anyhow::anyhow!("Group not found in storage"))?;
 
+    if !authenticated_data.is_empty() {
+        crate::mls::authenticated_data::check_outgoing(&group, authenticated_data)?;
+        group.set_aad(authenticated_data.to_vec());
+    }
     #[cfg(not(feature = "virtual-clients"))]
     let message = group
         .create_message(provider, &signer, message)
-        .map_err(|e| anyhow::anyhow!("Encryption error: {:?}", e))?;
+        .map_err(|e| anyhow::anyhow!("Encryption error: {:?}", e));
     #[cfg(feature = "virtual-clients")]
     let message = crate::mls::single_sender::create_message(&mut group, provider, &signer, message)
-        .map_err(|e| anyhow::anyhow!("Encryption error: {:?}", e))?;
+        .map_err(|e| anyhow::anyhow!("Encryption error: {:?}", e));
+    group.set_aad(Vec::new());
 
-    Ok(message.tls_serialize_detached()?)
+    Ok(message?.tls_serialize_detached()?)
 }
 
 /// Why the native receive paths refuse a commit covering AppDataUpdate proposals, which only the MIMI lane resolves
@@ -350,7 +383,7 @@ pub fn decrypt_message(
         *values = mem::take(&mut state.storage_map).into_iter().collect();
     }
 
-    let (content, sender) = decrypt_in(&provider, &state.group_id, &ciphertext_bytes)?;
+    let (content, sender, _) = decrypt_in_with_data(&provider, &state.group_id, &ciphertext_bytes)?;
 
     // Export updated storage
     let new_storage_map = {
@@ -367,6 +400,38 @@ pub fn decrypt_message(
     Ok((new_group_state.to_vec(), content, sender))
 }
 
+/// [`decrypt_message`], also returning the authenticated data the message's framing carries.
+pub(crate) fn decrypt_with_data(
+    group_state_bytes: Vec<u8>,
+    ciphertext_bytes: Vec<u8>,
+) -> anyhow::Result<crate::mls::authenticated_data::DecryptedWithAuthenticatedData> {
+    let group_state_bytes = Zeroizing::new(group_state_bytes);
+    let mut state: GroupState = serde_json::from_slice(&group_state_bytes)
+        .map_err(|e| anyhow::anyhow!("Invalid group state: {:?}", e))?;
+    let provider = OpenMlsRustCrypto::default();
+    {
+        let mut values = provider.storage().values.write().unwrap();
+        *values = mem::take(&mut state.storage_map).into_iter().collect();
+    }
+    let (content, sender, authenticated_data) =
+        decrypt_in_with_data(&provider, &state.group_id, &ciphertext_bytes)?;
+    let new_storage_map = {
+        let values = provider.storage().values.read().unwrap();
+        values.clone().into_iter().collect()
+    };
+    let new_state = GroupState {
+        group_id: mem::take(&mut state.group_id),
+        storage_map: new_storage_map,
+    };
+    let new_group_state = crate::mls::zeroizing_json(&new_state)?;
+    Ok((
+        new_group_state.to_vec(),
+        content,
+        sender,
+        authenticated_data,
+    ))
+}
+
 /// Decrypt `ciphertext` for the group whose storage `provider` holds. Returns the plaintext and the
 /// member the group authenticated as its sender; the group's new secrets are in `provider`'s storage
 /// afterwards.
@@ -375,6 +440,17 @@ pub(crate) fn decrypt_in(
     group_id: &[u8],
     ciphertext: &[u8],
 ) -> anyhow::Result<(Vec<u8>, crate::mls::AuthenticatedSender)> {
+    decrypt_in_with_data(provider, group_id, ciphertext)
+        .map(|(content, sender, _)| (content, sender))
+}
+
+/// [`decrypt_in`], also returning the authenticated data the message's framing carries, refused past
+/// [`crate::mls::authenticated_data::MAX_APPLICATION_AUTHENTICATED_DATA_BYTES`].
+pub(crate) fn decrypt_in_with_data(
+    provider: &OpenMlsRustCrypto,
+    group_id: &[u8],
+    ciphertext: &[u8],
+) -> anyhow::Result<(Vec<u8>, crate::mls::AuthenticatedSender, Vec<u8>)> {
     let group_id = GroupId::from_slice(group_id);
     let mut group = MlsGroup::load(provider.storage(), &group_id)
         .map_err(|e| anyhow::anyhow!("Error loading group: {:?}", e))?
@@ -395,6 +471,8 @@ pub(crate) fn decrypt_in(
     // processed message. An application message does not change membership, so the sender's
     // leaf is present in the loaded group either side of this call.
     let sender = crate::mls::authenticated_sender(&group, &processed_message)?;
+    let authenticated_data = processed_message.aad().to_vec();
+    crate::mls::authenticated_data::check_incoming(&authenticated_data)?;
 
     let content = match processed_message.into_content() {
         ProcessedMessageContent::ApplicationMessage(app_msg) => app_msg.into_bytes(),
@@ -406,7 +484,7 @@ pub(crate) fn decrypt_in(
         _ => return Err(anyhow::anyhow!("Not an application message")),
     };
 
-    Ok((content, sender))
+    Ok((content, sender, authenticated_data))
 }
 
 /// Add a member to the MLS group using their KeyPackage.

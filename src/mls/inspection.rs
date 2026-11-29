@@ -23,6 +23,11 @@ pub struct PrivateMessageMetadata {
     pub group_id: Vec<u8>,
     pub epoch: u64,
     pub content_type: PrivateContentType,
+    /// The message's authenticated data, from its clear header (empty for none). MLS binds it into the message's AEAD
+    /// and signature, so a reader of the header can read it but not alter it: a changed byte makes the message fail to
+    /// decrypt. Read here, it is not yet authenticated; a member that decrypts the message is the one that knows it is
+    /// what was sent. Bounded by [`crate::mls::authenticated_data::MAX_APPLICATION_AUTHENTICATED_DATA_BYTES`].
+    pub authenticated_data: Vec<u8>,
 }
 
 /// Inspect one complete, size-bounded MLS message using the library's TLS decoder.
@@ -44,10 +49,16 @@ pub fn inspect_private_message(bytes: &[u8]) -> anyhow::Result<Option<PrivateMes
         ContentType::Proposal => PrivateContentType::Proposal,
         ContentType::Commit => PrivateContentType::Commit,
     };
+    let authenticated_data = match &protocol {
+        ProtocolMessage::PrivateMessage(message) => message.aad().to_vec(),
+        ProtocolMessage::PublicMessage(_) => return Ok(None),
+    };
+    super::authenticated_data::check_incoming(&authenticated_data)?;
     Ok(Some(PrivateMessageMetadata {
         group_id: protocol.group_id().to_vec(),
         epoch: protocol.epoch().as_u64(),
         content_type,
+        authenticated_data,
     }))
 }
 
