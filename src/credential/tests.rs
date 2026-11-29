@@ -142,6 +142,29 @@ fn the_fleet_and_mimi_rules_answer_as_the_credential_rule_for_basic_credentials(
 
 /// A credential given as its type code and content reads as the credential itself does.
 #[test]
+fn a_basic_successor_given_as_parts_is_the_same_rule() {
+    use super::{is_valid_successor_under_parts as parts, SuccessorRule};
+    for rule in [
+        SuccessorRule::Credential,
+        SuccessorRule::Fleet,
+        SuccessorRule::Mimi,
+    ] {
+        assert!(
+            parts(rule, 1, b"alice", &[1; 32], 1, b"alice", &[2; 32]),
+            "a key rotation keeps the member"
+        );
+        assert!(
+            !parts(rule, 1, b"alice", &[1; 32], 1, b"alicf", &[1; 32]),
+            "PLANT-SUCCESSOR-PARTS-BASIC"
+        );
+        assert!(
+            !parts(rule, 1, b"alice", &[1; 32], 0xF0F0, b"alice", &[1; 32]),
+            "a type not read"
+        );
+    }
+}
+
+#[test]
 fn a_credential_given_as_its_parts_reads_as_the_credential() {
     assert_eq!(
         super::read_parts(1, b"alice", &[1; 32]),

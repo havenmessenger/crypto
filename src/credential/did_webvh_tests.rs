@@ -10,6 +10,7 @@ use super::fixtures::{append_naming, appended, device, log, of};
 use super::is_read_type_under;
 use crate::credential::{
     is_valid_fleet_successor, is_valid_mimi_successor, is_valid_successor, read, MemberCredential,
+    SuccessorRule,
 };
 
 const ALICE: &str = "mimi://example.com/u/alice";
@@ -125,11 +126,32 @@ fn the_mimi_uri_is_the_one_mimi_entry_of_also_known_as() {
 /// The three rules' answers for a renewal from `old` (with `old_key`) to `new` (with `new_key`): the credential rule,
 /// the fleet rule, the MIMI rule.
 fn rules(old: &Credential, old_key: &[u8], new: &Credential, new_key: &[u8]) -> [bool; 3] {
-    [
+    let answers = [
         is_valid_successor(old, old_key, new, new_key),
         is_valid_fleet_successor(old, old_key, new, new_key),
         is_valid_mimi_successor(old, old_key, new, new_key),
+    ];
+    let parts = [
+        SuccessorRule::Credential,
+        SuccessorRule::Fleet,
+        SuccessorRule::Mimi,
     ]
+    .map(|rule| {
+        crate::credential::is_valid_successor_under_parts(
+            rule,
+            u16::from(old.credential_type()),
+            old.serialized_content(),
+            old_key,
+            u16::from(new.credential_type()),
+            new.serialized_content(),
+            new_key,
+        )
+    });
+    assert_eq!(
+        parts, answers,
+        "PLANT-SUCCESSOR-PARTS: the rules given credentials as parts"
+    );
+    answers
 }
 
 const ALL: [bool; 3] = [true, true, true];

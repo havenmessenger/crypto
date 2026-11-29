@@ -150,6 +150,27 @@ pub fn is_valid_successor_under(
     }
 }
 
+/// [`is_valid_successor_under`] for credentials given as their RFC 9420 type codes and contents, as [`read_parts`]
+/// takes one, for a caller that keeps credentials as bytes.
+#[must_use]
+pub fn is_valid_successor_under_parts(
+    rule: SuccessorRule,
+    old_type: u16,
+    old: &[u8],
+    old_key: &[u8],
+    new_type: u16,
+    new: &[u8],
+    new_key: &[u8],
+) -> bool {
+    is_valid_successor_under(
+        rule,
+        &Credential::new(CredentialType::from(old_type), old.to_vec()),
+        old_key,
+        &Credential::new(CredentialType::from(new_type), new.to_vec()),
+        new_key,
+    )
+}
+
 /// Whether a member's leaf may carry `new`, with signature key `new_key`, in place of `old`, with `old_key`, by the
 /// credential's own rule (RFC 9420 §5.3.1): both are of one type this crate reads, and they name the same member.
 ///
