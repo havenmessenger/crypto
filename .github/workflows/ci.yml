@@ -13,7 +13,7 @@ on:
   # to trigger them.
   workflow_dispatch:
   # Advisories and yanks arrive without a push from us, and an ignore can go stale the same way: the advisory job runs
-  # daily on main as well. Only that job runs on the schedule.
+  # daily on main as well. On the schedule only it and shared-answers-main run.
   schedule:
     - cron: "23 6 * * *"
 
@@ -131,6 +131,17 @@ jobs:
           git clone --depth 1 https://github.com/rustsec/advisory-db "$RUNNER_TEMP/advisory-db"
           python3 scripts/check_git_pin_advisories.py --selftest
           python3 scripts/check_git_pin_advisories.py --db "$RUNNER_TEMP/advisory-db"
+
+  shared-answers-main:
+    # The per-PR check compares the did_webvh shared answers with the interop copy at the pinned revision, so unrelated
+    # interop work never fails a crypto change. This one compares them with interop main, on the schedule and on
+    # request, so a change in the interop reader's answers is seen before the pin is bumped.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: the did_webvh shared answers match interop main
+        run: INTEROP_REV=main bash scripts/check_didwebvh_shared_answers.sh
 
   reproducible-build:
     if: github.event_name != 'schedule'

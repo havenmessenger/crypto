@@ -5,6 +5,22 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `holder_seal`: a small secret sealed to several holders' reader keys (RFC 9180 Base mode, through `reader_seal`),
+  each able to open it alone. Every copy is bound to the caller's context and to its holder's key. A list that is empty,
+  names a holder twice, or names a key the caller excluded is refused before anything is sealed. A versioned encoding
+  is included.
+- With `did-webvh`, `credential::didwebvh_controller`: the `mls-didwebvh` controller's API (`UpdateKey`,
+  `Parameters`, `DidLog`), writing the same entries byte for byte wherever that controller can. It adds
+  `Parameters::portable` for a first entry, and `DidLog::append_with`, which moves a portable DID to another host (its
+  document then lists the DID it moved from in `alsoKnownAs`) or changes `alsoKnownAs`. It uses only that crate's public
+  items. Every log it holds passes `mls_didwebvh::verify_credential`.
+- With `did-webvh`, `credential::did_webvh_log`, a member identity's log on top of it:
+  - `create_member_log` writes a portable first entry, with the member's one `mimi:` URI in `alsoKnownAs` and
+    pre-rotation from the start. The signing update key is not kept; the next one is returned only sealed to its
+    holders, bound to the SCID and the entry that commits to it.
+  - `append_member_entry` has a holder open that key, sign the next entry with it, and seal a fresh one.
+- CI runs the did_webvh shared-answers check against the interop repository's main branch on the schedule and on
+  request (`shared-answers-main`). The per-change check stays on the pinned revision.
 - Tests only: `tests/vectors/didwebvh/answers.txt` records this crate's answer to every `did_webvh` vector, one line
   per case, and `uri_successors.json` adds four renewals whose logs name a `mimi:` URI. The tests hold the reader and
   the group rules to the file. The same file, byte for byte, holds the interop repository's hub reader to the same

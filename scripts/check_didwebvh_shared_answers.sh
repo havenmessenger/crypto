@@ -6,7 +6,9 @@
 set -euo pipefail
 
 dir="tests/vectors/didwebvh"
-rev=$(sed -n 's/^interop revision: \([0-9a-f]\{40\}\)$/\1/p' "$dir/PROVENANCE")
+# INTEROP_REV overrides the pinned revision: the scheduled job passes `main`, to see the interop answers moving before
+# the pin is bumped.
+rev="${INTEROP_REV:-$(sed -n 's/^interop revision: \([0-9a-f]\{40\}\)$/\1/p' "$dir/PROVENANCE")}"
 if [ -z "$rev" ]; then
     echo "check_didwebvh_shared_answers: $dir/PROVENANCE names no interop revision (a line 'interop revision: <40 hex>')" >&2
     exit 1

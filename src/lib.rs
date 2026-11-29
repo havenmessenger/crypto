@@ -5,6 +5,7 @@
 // header for the same invariant restated at the manifest level.
 pub mod credential;
 pub mod crypto;
+pub mod holder_seal;
 mod hpke_provider;
 pub mod identity;
 pub mod mime;

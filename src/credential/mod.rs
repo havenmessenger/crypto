@@ -24,6 +24,10 @@ use openmls::prelude::{Credential, CredentialType};
 
 #[cfg(feature = "did-webvh")]
 mod did_webvh;
+#[cfg(feature = "did-webvh")]
+pub mod did_webvh_log;
+#[cfg(feature = "did-webvh")]
+pub mod didwebvh_controller;
 #[cfg(all(test, feature = "did-webvh"))]
 pub(crate) use did_webvh::fixtures;
 #[cfg(feature = "did-webvh")]
