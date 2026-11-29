@@ -78,6 +78,9 @@ fn info(context: &[u8], holder: &ReaderPublicKey) -> Result<Vec<u8>, HolderSealE
     info.extend_from_slice(INFO_LABEL);
     info.extend_from_slice(&length.to_be_bytes());
     info.extend_from_slice(context);
+    // Defence in depth: HPKE already binds each copy to its recipient's key, so a copy opened under another holder's
+    // key fails whether or not the key is named here. Naming it in `info` as well keeps that binding explicit and
+    // independent of the KEM. No test can tell the two apart.
     info.extend_from_slice(holder.as_bytes());
     Ok(info)
 }
