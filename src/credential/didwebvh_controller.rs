@@ -46,15 +46,29 @@ impl UpdateKey {
     /// The public key as a Multikey (`z6Mk...`), as `updateKeys` lists it.
     #[must_use]
     pub fn multikey(&self) -> String {
-        ed25519_multikey(&self.signing.verifying_key().to_bytes())
+        multikey_of(&self.signing.verifying_key().to_bytes())
     }
 
-    /// The pre-rotation hash of this key, as `nextKeyHashes` lists it: `base58btc(multihash(multikey))` with SHA-256
-    /// (did:webvh v1.0 §Pre-Rotation Key Hash Generation and Verification).
+    /// The pre-rotation hash of this key, as `nextKeyHashes` lists it (see [`key_hash_of`]).
     #[must_use]
     pub fn key_hash(&self) -> String {
-        multihash(self.multikey().as_bytes())
+        key_hash_of(&self.signing.verifying_key().to_bytes())
     }
+}
+
+/// The Ed25519 public key `key` as a Multikey (`z6Mk...`), the form in which `updateKeys` lists an update key. A
+/// caller that holds only public keys compares them with a log's update keys in this form.
+#[must_use]
+pub fn multikey_of(key: &PublicKey) -> String {
+    ed25519_multikey(key)
+}
+
+/// The pre-rotation hash of the Ed25519 public key `key`, as `nextKeyHashes` lists it: `base58btc(multihash(multikey))`
+/// with SHA-256 (did:webvh v1.0 §Pre-Rotation Key Hash Generation and Verification). A caller that holds only public
+/// keys compares them with a log's committed next keys in this form.
+#[must_use]
+pub fn key_hash_of(key: &PublicKey) -> String {
+    multihash(multikey_of(key).as_bytes())
 }
 
 impl fmt::Debug for UpdateKey {

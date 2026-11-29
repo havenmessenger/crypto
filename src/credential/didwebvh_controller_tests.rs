@@ -389,3 +389,19 @@ fn an_entry_signed_by_a_key_pre_rotation_has_used_is_refused() {
 fn an_update_key_does_not_show_its_private_key() {
     assert!(!format!("{:?}", key(1)).contains("signing: SigningKey"));
 }
+
+/// A public key's Multikey and pre-rotation hash are the ones the reference controller gives the update key it belongs
+/// to, so a caller holding only public keys can compare them with a log's `updateKeys` and `nextKeyHashes`.
+#[test]
+fn a_public_key_hashes_as_the_reference_controller_hashes_its_update_key() {
+    for seed in [1u8, 2, 77, 255] {
+        let public = device(seed);
+        assert_eq!(multikey_of(&public), reference_key(seed).multikey());
+        assert_eq!(
+            key_hash_of(&public),
+            reference_key(seed).key_hash(),
+            "PLANT-CONTROLLER-KEY-HASH-OF: a public key's pre-rotation hash differs from the reference's"
+        );
+        assert_eq!(key_hash_of(&public), key(seed).key_hash());
+    }
+}
