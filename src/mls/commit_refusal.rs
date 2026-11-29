@@ -69,6 +69,15 @@ impl CommitRefusal {
         }
     }
 
+    /// A Commit that breaks a `did_webvh` group rule (`crate::mimi::didwebvh_rules`), with the rule's words.
+    #[cfg(feature = "did-webvh")]
+    pub(crate) fn did_webvh_rule(words: &str) -> Self {
+        Self {
+            reason: CommitRefusalReason::Credential,
+            words: words.to_string(),
+        }
+    }
+
     /// What the refusal says about the Commit.
     #[must_use]
     pub const fn reason(&self) -> CommitRefusalReason {

@@ -28,6 +28,8 @@ mod did_webvh;
 pub(crate) use did_webvh::fixtures;
 #[cfg(feature = "did-webvh")]
 pub use did_webvh::{configure_did_webvh, DidWebvhMember};
+#[cfg(feature = "did-webvh")]
+pub(crate) use did_webvh::{is_did_webvh, points as did_webvh_points};
 
 /// A credential as this crate reads it, for the leaf whose signature key it was read with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +77,18 @@ pub fn read(credential: &Credential, signature_key: &[u8]) -> Option<MemberCrede
         Kind::DidWebvh => {
             did_webvh::read(credential, signature_key).map(MemberCredential::DidWebvh)
         }
+    }
+}
+
+/// The identity bytes a member listing shows for the leaf carrying `credential` with `signature_key`: a Basic
+/// credential's identity, or, with `did-webvh`, a `did_webvh` credential's SCID, its identity under the draft. `None` for
+/// a credential [`read`] names no member for.
+#[must_use]
+pub fn identity_bytes(credential: &Credential, signature_key: &[u8]) -> Option<Vec<u8>> {
+    match read(credential, signature_key)? {
+        MemberCredential::Basic { identity } => Some(identity),
+        #[cfg(feature = "did-webvh")]
+        MemberCredential::DidWebvh(member) => Some(member.scid().as_bytes().to_vec()),
     }
 }
 

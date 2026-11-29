@@ -66,6 +66,17 @@ fn resolve_changes(
             !removal || changes.len() == 1,
             "component {component} is both removed and changed in one commit"
         );
+        // The did_webvh_heads record is resolved by its own rule, never by the caller's.
+        #[cfg(feature = "did-webvh")]
+        let after = if Some(*component) == super::didwebvh_rules::heads_component() {
+            Some(super::didwebvh_rules::resolve_heads(
+                updater.old_value(*component),
+                changes,
+            )?)
+        } else {
+            resolve(*component, updater.old_value(*component), changes)?
+        };
+        #[cfg(not(feature = "did-webvh"))]
         let after = resolve(*component, updater.old_value(*component), changes)?;
         anyhow::ensure!(
             removal == after.is_none(),
@@ -387,6 +398,8 @@ pub fn mimi_commit_app_data_bundle(
         .iter()
         .map(|identity| member_index(&opened, identity))
         .collect::<anyhow::Result<Vec<_>>>()?;
+    #[cfg(feature = "did-webvh")]
+    let updates = with_heads_update(&opened, &adds, &leaves, updates)?;
     let proposals = updates.iter().map(|(component, update)| {
         Proposal::AppDataUpdate(Box::new(AppDataUpdateProposal::update(
             *component,
@@ -420,6 +433,16 @@ pub fn mimi_commit_app_data_bundle(
         .map_err(|e| anyhow::anyhow!("Error building commit: {:?}", e))?
         .stage_commit(&opened.provider)
         .map_err(|e| anyhow::anyhow!("Error staging commit: {:?}", e))?;
+    // The commit this member is about to send keeps the did_webvh rules its receivers check, or it is not sent.
+    #[cfg(feature = "did-webvh")]
+    {
+        let staged = opened
+            .group
+            .pending_commit()
+            .ok_or_else(|| anyhow::anyhow!("the commit was not staged"))?;
+        super::didwebvh_rules::check_staged_commit(&opened.group, staged, opened.provider.crypto())
+            .map_err(anyhow::Error::new)?;
+    }
     #[cfg(feature = "virtual-clients")]
     crate::mls::single_sender::confirm_commit(&mut opened.group, &opened.provider, &messages)?;
     let bare_welcome = messages
@@ -443,6 +466,55 @@ pub fn mimi_commit_app_data_bundle(
         group_info,
         ratchet_tree,
     })
+}
+
+/// `updates` with the AppDataUpdate to the did_webvh_heads record that a commit adding `adds` and removing `removed`
+/// must carry, so that the record after it is the expected one for the tree after it (the draft's §Expected Heads),
+/// when it changes. The tree after it: the group's leaves, without those `removed` or removed by a stored proposal the
+/// commit includes, with the leaves `adds` brings; the committer's own leaf keeps its credential. A caller's own update
+/// to the record is refused: the record follows the tree, never a caller.
+#[cfg(feature = "did-webvh")]
+fn with_heads_update(
+    opened: &crate::mls::pending::OpenedGroup,
+    adds: &[KeyPackage],
+    removed: &[LeafNodeIndex],
+    mut updates: Vec<(u16, Vec<u8>)>,
+) -> anyhow::Result<Vec<(u16, Vec<u8>)>> {
+    let Some(heads) = super::didwebvh_rules::heads_component() else {
+        return Ok(updates);
+    };
+    anyhow::ensure!(
+        updates.iter().all(|(component, _)| *component != heads),
+        "the did_webvh_heads record is set by the crate, from the tree"
+    );
+    let mut gone: Vec<LeafNodeIndex> = removed.to_vec();
+    gone.extend(
+        opened
+            .group
+            .pending_proposals()
+            .filter_map(|queued| match queued.proposal() {
+                Proposal::Remove(remove) => Some(remove.removed()),
+                _ => None,
+            }),
+    );
+    let members: Vec<Member> = opened
+        .group
+        .members()
+        .filter(|member| !gone.contains(&member.index))
+        .collect();
+    let leaves = members
+        .iter()
+        .map(|member| (&member.credential, member.signature_key.as_slice()))
+        .chain(adds.iter().map(|key_package| {
+            let leaf = key_package.leaf_node();
+            (leaf.credential(), leaf.signature_key().as_slice())
+        }));
+    if let Some(update) = super::didwebvh_rules::heads_update(opened.group.extensions(), leaves)
+        .map_err(|why| anyhow::anyhow!(why))?
+    {
+        updates.push((heads, update));
+    }
+    Ok(updates)
 }
 
 /// Leave a MIMI room: a Remove of this member's own leaf and an AppDataUpdate for each `(component, update)`, the
@@ -634,6 +706,10 @@ pub fn mimi_process_commit_app_data_summarized(
         }
         _ => anyhow::bail!("Expected a Commit, got a different message type"),
     };
+    // The did_webvh group rules over the tree after the commit.
+    #[cfg(feature = "did-webvh")]
+    super::didwebvh_rules::check_staged_commit(&group, &staged_commit, provider.crypto())
+        .map_err(anyhow::Error::new)?;
     // A member's renewed leaf keeps its credential identity (`leaf_succession`).
     // An app data room's hub orders its commits.
     crate::mls::leaf_succession::require_leaf_identity_kept(

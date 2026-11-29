@@ -756,11 +756,14 @@ pub fn list_members_with_indices(
     group
         .members()
         .map(|member| {
-            let credential = BasicCredential::try_from(member.credential)
-                .map_err(|_| anyhow::anyhow!("MLS leaf uses a non-Basic credential"))?;
+            let identity =
+                crate::credential::identity_bytes(&member.credential, &member.signature_key)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("MLS leaf carries a credential that names no member")
+                    })?;
             Ok(IndexedMlsMember {
                 leaf_index: member.index.u32(),
-                credential_identity: credential.identity().to_vec(),
+                credential_identity: identity,
                 signature_key: hex::encode_upper(member.signature_key),
             })
         })

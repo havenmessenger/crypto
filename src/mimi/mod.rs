@@ -45,6 +45,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(feature = "mimi-app-data")]
 pub mod app_data;
+#[cfg(feature = "did-webvh")]
+pub(crate) mod didwebvh_rules;
 pub mod view;
 
 use crate::mls::pending::{open_group, staged, OpenedGroup, PendingCommit, WelcomeForm};
@@ -915,6 +917,17 @@ fn validated_key_package(
         .validate(opened.provider.crypto(), ProtocolVersion::Mls10)
         .map_err(|e| anyhow::anyhow!("KeyPackage validation failed: {:?}", e))?;
     crate::suite_policy::gate_inbound_keypackage(&validated_kp)?;
+    // A did_webvh KeyPackage names its member only when its log verifies and authorizes the leaf's key.
+    #[cfg(feature = "did-webvh")]
+    {
+        let leaf = validated_kp.leaf_node();
+        anyhow::ensure!(
+            !crate::credential::is_did_webvh(leaf.credential())
+                || crate::credential::read(leaf.credential(), leaf.signature_key().as_slice())
+                    .is_some(),
+            "a did_webvh KeyPackage's log does not verify or authorize its leaf's key"
+        );
+    }
     Ok(validated_kp)
 }
 
@@ -1617,6 +1630,10 @@ pub fn complete_welcome_with(
             )
         }
     };
+    // A room whose members carry did_webvh credentials is joined only when its tree and record keep the draft's
+    // rules for a joiner.
+    #[cfg(feature = "did-webvh")]
+    let refusal = refusal.or_else(|| didwebvh_rules::check_joined(&group).err());
     if let Some(reason) = refusal {
         return Err(MimiWelcomeError::Spent {
             retired_bundle,

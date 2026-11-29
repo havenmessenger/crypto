@@ -23,8 +23,13 @@ pub fn configure_did_webvh(points: Option<CodePoints>) -> anyhow::Result<()> {
 }
 
 /// The `did_webvh` code points this process reads: as configured, else the crate's defaults.
-fn points() -> Option<CodePoints> {
+pub fn points() -> Option<CodePoints> {
     *CONFIGURED.get().unwrap_or(&Some(CodePoints::DEFAULT))
+}
+
+/// Whether `credential` is of the type this process reads as `did_webvh`, whatever it carries.
+pub fn is_did_webvh(credential: &Credential) -> bool {
+    matches!(credential.credential_type(), openmls::prelude::CredentialType::Other(code) if is_read_type(code))
 }
 
 /// Whether `code` is the credential type this process reads as `did_webvh`.
@@ -95,6 +100,11 @@ impl DidWebvhMember {
     /// The verified log.
     pub(crate) const fn log(&self) -> &VerifiedLog {
         &self.log
+    }
+
+    /// The verified log, taken.
+    pub(crate) fn into_log(self) -> VerifiedLog {
+        self.log
     }
 }
 

@@ -5,6 +5,28 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- With `did-webvh`, the `did_webvh` credential's group rules (draft-atwood-mls-didwebvh-credential §The Heads Component,
+  §Group Consistency Rules) hold in MIMI rooms whose state lives in the app data dictionary:
+  - **The record:** the `did_webvh_heads` component (the `mls-didwebvh` code points) is resolved by the crate itself,
+    never by the caller's `Resolve`. A removal or an unsorted update is refused.
+  - **Receiving:** `mimi_process_commit_app_data` refuses, before the merge, a commit that breaks Expected Heads, Record
+    matches, Consistency with the reference entry or Authorization, over the tree after it as the MLS implementation
+    computes it, each leaf read with its own signature key. It also refuses a group whose `did_webvh` members are not
+    named in `app_components`, and a `did_webvh` external sender. Refusals are a `CommitRefusal` with reason
+    `Credential`.
+  - **Sending:** `mimi_commit_app_data_bundle` adds the record's update itself when the tree after the commit calls for
+    one. It refuses a caller's own update to the record, and checks its own staged commit against the same rules
+    before returning it.
+  - **Joining:** `complete_welcome` refuses a joined app data room whose tree and record break the rules a joiner
+    checks.
+  - **KeyPackages:** a `did_webvh` KeyPackage is added only when its log verifies and authorizes its leaf key.
+  - **Member listings:** `list_members_with_indices` and a pending commit's summary name a `did_webvh` member by its
+    SCID (`credential::identity_bytes`). Other credentials are unchanged.
+
+  The tests run the reference implementation's commit and join vectors through the rules, and drive app data rooms of
+  `did_webvh` members through each path: a missing record update, a device its SCID's recorded head no longer
+  authorizes, a fork of a recorded log, and a room whose record lacks a member.
+
 - `credential`: the one place the crate reads what an MLS credential says about its member, and decides when one
   credential may replace another in a member's leaf (RFC 9420 §5.3, §5.3.1). `credential::read` takes a credential with
   its leaf's signature key: a Basic credential names its identity bytes; with `did-webvh`, a `did_webvh` credential

@@ -75,6 +75,7 @@ struct Member {
 fn alice_and_bob(alice_log: &DidLog, room: Room) -> (Member, Member) {
     let alice_provider = OpenMlsRustCrypto::default();
     let alice_signer = signer(10);
+    let bob_log = log("bob", 2, &[device(20)], &[BOB]);
     let config = match room {
         Room::Plain => MlsGroupCreateConfig::builder()
             .ciphersuite(SUITE)
@@ -89,7 +90,7 @@ fn alice_and_bob(alice_log: &DidLog, room: Room) -> (Member, Member) {
             .with_group_context_extensions(
                 Extensions::from_vec(vec![
                     Extension::AppDataDictionary(AppDataDictionaryExtension::new(
-                        AppDataDictionary::new(),
+                        app_data_room_dictionary(&[alice_log, &bob_log]),
                     )),
                     Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
                         &[ExtensionType::AppDataDictionary],
@@ -111,7 +112,6 @@ fn alice_and_bob(alice_log: &DidLog, room: Room) -> (Member, Member) {
 
     let bob_provider = OpenMlsRustCrypto::default();
     let bob_signer = signer(20);
-    let bob_log = log("bob", 2, &[device(20)], &[BOB]);
     let key_package = KeyPackage::builder()
         .leaf_node_capabilities(match room {
             Room::Plain => capabilities(),
@@ -165,8 +165,26 @@ fn alice_and_bob(alice_log: &DidLog, room: Room) -> (Member, Member) {
     )
 }
 
+/// An app data room's dictionary for a room of `logs`' members: `app_components` naming the did_webvh_heads record,
+/// and the record holding each log's head, as the did_webvh group rules require.
+fn app_data_room_dictionary(logs: &[&DidLog]) -> AppDataDictionary {
+    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let mut record = mls_didwebvh::DidWebvhHeads::new();
+    for log in logs {
+        record.insert(mls_didwebvh::DidWebvhHead::from_log(log.verified()));
+    }
+    let mut dictionary = AppDataDictionary::new();
+    let mut ids = vec![2];
+    ids.extend_from_slice(&heads.to_be_bytes());
+    dictionary.insert(crate::mimi::didwebvh_rules::APP_COMPONENTS, ids);
+    dictionary.insert(heads, record.encode().unwrap());
+    dictionary
+}
+
 /// Alice's Commit renewing her leaf with `credential` under the signer `[new_seed; 32]` (her own key when `new_seed`
-/// is 10), TLS-encoded, and Bob, who has not processed it yet.
+/// is 10), TLS-encoded, and Bob, who has not processed it yet. In an app data room the Commit carries the update to
+/// the did_webvh_heads record its new leaf calls for, when the new leaf's credential reads, so that the record's rules
+/// hold and the successor rule alone decides.
 fn alices_renewal(
     alice_log: &DidLog,
     credential: Credential,
@@ -175,12 +193,51 @@ fn alices_renewal(
 ) -> (Member, Vec<u8>) {
     let (mut alice, bob) = alice_and_bob(alice_log, room);
     let new_signer = signer(new_seed);
-    let bundle = alice
+    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let update = match room {
+        Room::Plain => None,
+        Room::AppData => {
+            let bob_leaf = bob.group.own_leaf_node().unwrap().clone();
+            let new_key = device(new_seed);
+            crate::mimi::didwebvh_rules::heads_update(
+                alice.group.extensions(),
+                [
+                    (bob_leaf.credential(), bob_leaf.signature_key().as_slice()),
+                    (&credential, new_key.as_slice()),
+                ]
+                .into_iter(),
+            )
+            .unwrap_or(None)
+        }
+    };
+    let proposals = update.iter().map(|update| {
+        Proposal::AppDataUpdate(Box::new(AppDataUpdateProposal::update(
+            heads,
+            update.clone(),
+        )))
+    });
+    let mut stage = alice
         .group
         .commit_builder()
+        .add_proposals(proposals)
         .leaf_node_parameters(LeafNodeParameters::default())
         .load_psks(alice.provider.storage())
-        .unwrap()
+        .unwrap();
+    if let Some(update) = &update {
+        let mut updater = stage.app_data_dictionary_updater();
+        let after = crate::mimi::didwebvh_rules::resolve_heads(
+            updater.old_value(heads),
+            &[crate::mimi::app_data::Change::Update(update)],
+        )
+        .unwrap();
+        updater.set(openmls::component::ComponentData::from_parts(
+            heads,
+            after.into(),
+        ));
+        let changes = updater.changes();
+        stage.with_app_data_dictionary_updates(changes);
+    }
+    let bundle = stage
         .build_with_new_signer(
             alice.provider.rand(),
             alice.provider.crypto(),
