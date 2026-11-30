@@ -14,7 +14,7 @@
 //! that does not know it accepts the leaf as RFC 9420 requires. Only the provider's own receivers look for it, and only
 //! on their own members' leaves.
 
-use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 
 /// The component id the binding is kept under in a leaf's app data dictionary, from the private range
 /// (draft-ietf-mls-extensions, Component Types: 0x8000 to 0xFFFF).
@@ -47,7 +47,8 @@ impl CarrierBinding {
     }
 
     /// Whether the device whose key is `device` made this binding of the leaf with signature key `leaf_key`, for the
-    /// member `scid` of `fleet`.
+    /// member `scid` of `fleet`. Checked strictly (RFC 8032 §5.1.7 with the small-order checks): a signature whose
+    /// scalar is not reduced, and a small-order key or `R`, never verify.
     #[must_use]
     pub fn verifies(
         &self,
@@ -57,7 +58,7 @@ impl CarrierBinding {
         leaf_key: &[u8],
     ) -> bool {
         device
-            .verify(
+            .verify_strict(
                 &signed_bytes(fleet, scid, leaf_key),
                 &Signature::from_bytes(&self.0),
             )
