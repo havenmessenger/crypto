@@ -100,6 +100,31 @@ pub(crate) mod app_data {
             )
     }
 
+    /// The carrier bindings the leaf of the `KeyPackage` `key_package` carries, read from its bytes as a hub receives them.
+    /// The package must parse whole and verify, since its leaf's signature covers the bindings. Empty when the leaf
+    /// carries none, and also when the package does not parse or verify or its component is malformed: a reader that
+    /// requires a binding refuses an empty list, so an unreadable package proves nothing.
+    #[must_use]
+    pub fn key_package_carrier_bindings(key_package: &[u8]) -> Vec<CarrierBinding> {
+        use openmls::prelude::tls_codec::Deserialize as _;
+        use openmls_rust_crypto::OpenMlsRustCrypto;
+        if crate::mls::check_wire_size(key_package, "KeyPackage").is_err() {
+            return Vec::new();
+        }
+        KeyPackageIn::tls_deserialize_exact(key_package)
+            .ok()
+            .and_then(|package| {
+                package
+                    .validate(
+                        OpenMlsRustCrypto::default().crypto(),
+                        ProtocolVersion::Mls10,
+                    )
+                    .ok()
+            })
+            .and_then(|package| carrier_bindings(package.leaf_node()))
+            .unwrap_or_default()
+    }
+
     /// `bundle_bytes` as a member leaf's bundle: its leaves carry `credential` (a `did_webvh` credential's content) and
     /// `bindings`. Refused unless the credential's log verifies and authorizes the bundle's signature key, and at least
     /// one binding is given. The bundle's `KeyPackage`s are unchanged: a member publishes new ones with
@@ -135,7 +160,7 @@ pub(crate) mod app_data {
 #[cfg(feature = "did-webvh")]
 pub(crate) use app_data::{app_data_credential, member_capabilities, member_leaf_extensions};
 #[cfg(feature = "did-webvh")]
-pub use app_data::{carrier_bindings, set_member_leaf};
+pub use app_data::{carrier_bindings, key_package_carrier_bindings, set_member_leaf};
 
 #[cfg(all(test, feature = "did-webvh"))]
 #[path = "member_leaf_tests.rs"]

@@ -281,3 +281,30 @@ fn a_receiver_reads_the_senders_carrier_bindings_from_its_leaf() {
     let (_, _, from) = decrypt_message(member_state, member, from_bob).unwrap();
     assert_eq!(from.carrier_bindings, vec![bob_binding]);
 }
+
+/// A hub reads a published KeyPackage's bindings from its bytes: those its leaf carries, and none from a Basic leaf, a
+/// package that does not parse, or one altered after it was signed.
+#[test]
+fn a_key_packages_bindings_are_read_from_its_bytes_and_only_when_it_verifies() {
+    let device = SigningKey::from_bytes(&[7; 32]);
+    let (basic, member, _, binding) = member(&device);
+    let (_, added) = mimi_add_key_packages(member, 1, false, now()).unwrap();
+    assert_eq!(
+        key_package_carrier_bindings(&added[0]),
+        vec![binding],
+        "PLANT-KP-BINDINGS: a member KeyPackage's bindings were not read"
+    );
+    let (_, plain) = mimi_add_key_packages(basic, 1, false, now()).unwrap();
+    assert!(key_package_carrier_bindings(&plain[0]).is_empty());
+    assert!(key_package_carrier_bindings(&[0, 1, 2]).is_empty());
+    let mut altered = added[0].clone();
+    let at = altered
+        .windows(64)
+        .position(|window| window == binding.to_bytes())
+        .expect("the binding is in the package's bytes");
+    altered[at] ^= 1;
+    assert!(
+        key_package_carrier_bindings(&altered).is_empty(),
+        "PLANT-KP-BINDINGS-VERIFY: a binding altered after the package was signed was read"
+    );
+}
