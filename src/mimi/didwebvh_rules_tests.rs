@@ -277,6 +277,7 @@ fn bundle_of(
         public_key_bytes: device(seed).to_vec(),
         user_id: format!("seed-{seed}"),
         storage_map,
+        member: None,
     })
     .unwrap()
 }

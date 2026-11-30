@@ -111,6 +111,42 @@ pub fn mimi_app_data_capabilities() -> Capabilities {
     )
 }
 
+/// What sets a member leaf apart from a Basic one in an app data room: its capabilities and its leaf extensions.
+type MemberLeafParts = (Capabilities, Extensions<LeafNode>);
+
+/// The credential an app data room's leaf for `identity` carries, and, for a member leaf, the capabilities and leaf
+/// extensions that set it apart: its `did_webvh` credential type, and its carrier bindings. `None` for a Basic leaf,
+/// which advertises [`mimi_app_data_capabilities`] as it always has.
+fn app_data_leaf(
+    identity: &IdentityBundle,
+) -> anyhow::Result<(CredentialWithKey, Option<MemberLeafParts>)> {
+    #[cfg(feature = "did-webvh")]
+    {
+        let credential = crate::mls::member_leaf::app_data_credential(identity)?;
+        let leaf = match &identity.member {
+            Some(member) => Some((
+                crate::mls::member_leaf::member_capabilities()?,
+                crate::mls::member_leaf::member_leaf_extensions(member)?,
+            )),
+            None => None,
+        };
+        Ok((credential, leaf))
+    }
+    #[cfg(not(feature = "did-webvh"))]
+    {
+        crate::mls::member_leaf::refuse_member_leaf(
+            identity,
+            "an app data room without did-webvh",
+        )?;
+        let credential = CredentialWithKey {
+            credential: BasicCredential::new(identity.user_id.clone().into_bytes()).into(),
+            signature_key: SignaturePublicKey::try_from(identity.public_key_bytes.clone())
+                .map_err(|_| anyhow::anyhow!("Invalid public key bytes in stored bundle"))?,
+        };
+        Ok((credential, None))
+    }
+}
+
 /// A new MIMI identity whose KeyPackage advertises [`mimi_app_data_capabilities`], credentialed as `user_id`.
 pub fn mimi_generate_identity_app_data(
     user_id: String,
@@ -222,17 +258,18 @@ pub fn mimi_add_key_packages(
         key: Zeroizing::new(identity.private_key.clone()),
         scheme: identity.signature_scheme,
     };
-    let credential_with_key = CredentialWithKey {
-        credential: BasicCredential::new(identity.user_id.clone().into_bytes()).into(),
-        signature_key: SignaturePublicKey::try_from(identity.public_key_bytes.clone())
-            .map_err(|_| anyhow::anyhow!("Invalid public key bytes in stored bundle"))?,
-    };
+    let (credential_with_key, leaf) = app_data_leaf(&identity)?;
     let mut added = Vec::with_capacity(count + usize::from(last_resort));
     for marked in std::iter::repeat_n(false, count).chain(last_resort.then_some(true)) {
         let builder = KeyPackage::builder()
             .key_package_extensions(Extensions::empty())
-            .key_package_lifetime(crate::mls::make_lifetime(now)?)
-            .leaf_node_capabilities(mimi_app_data_capabilities());
+            .key_package_lifetime(crate::mls::make_lifetime(now)?);
+        let builder = match &leaf {
+            Some((capabilities, extensions)) => builder
+                .leaf_node_capabilities(capabilities.clone())
+                .leaf_node_extensions(extensions.clone()),
+            None => builder.leaf_node_capabilities(mimi_app_data_capabilities()),
+        };
         let builder = if marked {
             builder.mark_as_last_resort()
         } else {
@@ -295,22 +332,23 @@ pub fn mimi_create_group_app_data(
         )),
     ])
     .map_err(|e| anyhow::anyhow!("Invalid group extensions: {:?}", e))?;
+    let (credential_with_key, leaf) = app_data_leaf(&identity)?;
     let config = MlsGroupCreateConfig::builder()
         .ciphersuite(crate::suite_policy::mls_generation_suite())
         .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
         .use_ratchet_tree_extension(true)
-        .capabilities(mimi_app_data_capabilities())
-        .with_group_context_extensions(extensions)
-        .build();
+        .with_group_context_extensions(extensions);
+    let config = match leaf {
+        Some((capabilities, extensions)) => config
+            .capabilities(capabilities)
+            .with_leaf_node_extensions(extensions)
+            .map_err(|e| anyhow::anyhow!("Invalid leaf extensions: {e:?}"))?,
+        None => config.capabilities(mimi_app_data_capabilities()),
+    }
+    .build();
     let signer = MlsSigner {
         key: Zeroizing::new(mem::take(&mut identity.private_key)),
         scheme: identity.signature_scheme,
-    };
-    let public_key = SignaturePublicKey::try_from(mem::take(&mut identity.public_key_bytes))
-        .map_err(|_| anyhow::anyhow!("Invalid public key bytes"))?;
-    let credential_with_key = CredentialWithKey {
-        credential: BasicCredential::new(mem::take(&mut identity.user_id).into_bytes()).into(),
-        signature_key: public_key,
     };
     let group = MlsGroup::new_with_group_id(
         &provider,

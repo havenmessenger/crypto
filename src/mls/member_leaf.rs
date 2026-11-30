@@ -1,0 +1,142 @@
+//! A member leaf: an identity whose MLS leaves carry its `did_webvh` credential (draft-atwood-mls-didwebvh-credential)
+//! and the carrier bindings of the devices that carry them ([`super::carrier_binding`]), in place of a Basic credential
+//! named by the bundle's `user_id`.
+//!
+//! An [`IdentityBundle`] holds one when [`set_member_leaf`] gave it one; without it, a bundle serializes and builds its
+//! leaves exactly as before. A member leaf lives only in rooms whose state is kept in the `GroupContext`'s app data
+//! dictionary (`mimi-app-data`, which `did-webvh` turns on): the bindings are a component of the leaf's own app data
+//! dictionary. Every
+//! other path that builds a leaf refuses a bundle holding one ([`refuse_member_leaf`]), so a member's leaf is never
+//! built with a Basic credential by mistake.
+
+use serde::{Deserialize, Serialize};
+
+use super::carrier_binding::CarrierBinding;
+use super::IdentityBundle;
+
+/// The member a bundle's leaves are, and who carries them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberLeaf {
+    /// The `did_webvh` credential's content (RFC 9420 §5.3: the bytes after the credential type).
+    pub credential: Vec<u8>,
+    /// One binding per device that carries the leaf. A leaf names at least one.
+    pub bindings: Vec<CarrierBinding>,
+}
+
+/// Refuse to build a leaf for `identity` on a path that builds only Basic leaves, when the bundle holds a member leaf.
+pub(crate) fn refuse_member_leaf(identity: &IdentityBundle, path: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        identity.member.is_none(),
+        "{path} builds Basic leaves only, and this bundle is a member leaf's"
+    );
+    Ok(())
+}
+
+#[cfg(feature = "did-webvh")]
+pub(crate) mod app_data {
+    use openmls::prelude::*;
+    use zeroize::Zeroizing;
+
+    use super::super::carrier_binding::{encode_bindings, CARRIER_BINDING_COMPONENT};
+    use super::super::IdentityBundle;
+    use super::{CarrierBinding, MemberLeaf};
+    use crate::credential::{did_webvh_points, read, MemberCredential};
+
+    /// The `did_webvh` credential type this build reads, or a refusal when the code points are turned off.
+    fn did_webvh_type() -> anyhow::Result<CredentialType> {
+        let points = did_webvh_points().ok_or_else(|| {
+            anyhow::anyhow!("did_webvh credentials are not read in this deployment")
+        })?;
+        Ok(CredentialType::Other(points.credential_type()))
+    }
+
+    /// What a member leaf advertises: the app data room's capabilities, and the `did_webvh` credential type.
+    pub fn member_capabilities() -> anyhow::Result<Capabilities> {
+        Ok(Capabilities::new(
+            None,
+            Some(&[crate::suite_policy::mls_generation_suite()]),
+            Some(&[ExtensionType::AppDataDictionary]),
+            Some(&[ProposalType::AppDataUpdate]),
+            Some(&[CredentialType::Basic, did_webvh_type()?]),
+        ))
+    }
+
+    /// The credential an app data room's leaf for `identity` carries: its member credential when it has one, otherwise
+    /// the Basic credential `user_id` names.
+    pub fn app_data_credential(identity: &IdentityBundle) -> anyhow::Result<CredentialWithKey> {
+        let signature_key = SignaturePublicKey::from(identity.public_key_bytes.clone());
+        let credential = match &identity.member {
+            Some(member) => Credential::new(did_webvh_type()?, member.credential.clone()),
+            None => BasicCredential::new(identity.user_id.clone().into_bytes()).into(),
+        };
+        Ok(CredentialWithKey {
+            credential,
+            signature_key,
+        })
+    }
+
+    /// The leaf extensions an app data room's leaf for `identity` carries: the carrier bindings, for a member leaf.
+    pub fn member_leaf_extensions(member: &MemberLeaf) -> anyhow::Result<Extensions<LeafNode>> {
+        let mut dictionary = AppDataDictionary::new();
+        dictionary.insert(CARRIER_BINDING_COMPONENT, encode_bindings(&member.bindings));
+        Extensions::from_vec(vec![Extension::AppDataDictionary(
+            AppDataDictionaryExtension::new(dictionary),
+        )])
+        .map_err(|e| anyhow::anyhow!("Invalid leaf extensions: {e:?}"))
+    }
+
+    /// The carrier bindings `leaf` carries: empty when it carries none, `None` when its component is malformed.
+    #[must_use]
+    pub fn carrier_bindings(leaf: &LeafNode) -> Option<Vec<CarrierBinding>> {
+        let Some(dictionary) = leaf.extensions().app_data_dictionary() else {
+            return Some(Vec::new());
+        };
+        dictionary
+            .dictionary()
+            .get(&CARRIER_BINDING_COMPONENT)
+            .map_or_else(
+                || Some(Vec::new()),
+                super::super::carrier_binding::decode_bindings,
+            )
+    }
+
+    /// `bundle_bytes` as a member leaf's bundle: its leaves carry `credential` (a `did_webvh` credential's content) and
+    /// `bindings`. Refused unless the credential's log verifies and authorizes the bundle's signature key, and at least
+    /// one binding is given. The bundle's `KeyPackage`s are unchanged: a member publishes new ones with
+    /// `mimi_add_key_packages`, which builds them as member leaves.
+    pub fn set_member_leaf(
+        bundle_bytes: Vec<u8>,
+        credential: Vec<u8>,
+        bindings: Vec<CarrierBinding>,
+    ) -> anyhow::Result<Vec<u8>> {
+        let bundle_bytes = Zeroizing::new(bundle_bytes);
+        let mut identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
+            .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
+        anyhow::ensure!(
+            !bindings.is_empty(),
+            "a member leaf is carried by at least one device"
+        );
+        let read_as = Credential::new(did_webvh_type()?, credential.clone());
+        anyhow::ensure!(
+            matches!(
+                read(&read_as, &identity.public_key_bytes),
+                Some(MemberCredential::DidWebvh(_))
+            ),
+            "the credential's log does not verify or does not authorize this bundle's signature key"
+        );
+        identity.member = Some(MemberLeaf {
+            credential,
+            bindings,
+        });
+        Ok(crate::mls::zeroizing_json(&identity)?.to_vec())
+    }
+}
+
+#[cfg(feature = "did-webvh")]
+pub(crate) use app_data::{app_data_credential, member_capabilities, member_leaf_extensions};
+#[cfg(feature = "did-webvh")]
+pub use app_data::{carrier_bindings, set_member_leaf};
+
+#[cfg(all(test, feature = "did-webvh"))]
+#[path = "member_leaf_tests.rs"]
+mod tests;

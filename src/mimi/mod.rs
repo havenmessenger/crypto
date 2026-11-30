@@ -129,6 +129,7 @@ pub fn mimi_create_group(group_id: String, bundle_bytes: Vec<u8>) -> anyhow::Res
         key: Zeroizing::new(mem::take(&mut identity.private_key)),
         scheme: identity.signature_scheme,
     };
+    crate::mls::member_leaf::refuse_member_leaf(&identity, "an AppSync room")?;
     let public_key = SignaturePublicKey::try_from(mem::take(&mut identity.public_key_bytes))
         .map_err(|_| anyhow::anyhow!("Invalid public key bytes"))?;
     let credential = BasicCredential::new(mem::take(&mut identity.user_id).into_bytes());
@@ -205,6 +206,7 @@ pub fn mimi_create_group_with_external_senders(
         key: Zeroizing::new(mem::take(&mut identity.private_key)),
         scheme: identity.signature_scheme,
     };
+    crate::mls::member_leaf::refuse_member_leaf(&identity, "an AppSync room")?;
     let public_key = SignaturePublicKey::try_from(mem::take(&mut identity.public_key_bytes))
         .map_err(|_| anyhow::anyhow!("Invalid public key bytes"))?;
     let credential = BasicCredential::new(mem::take(&mut identity.user_id).into_bytes());
@@ -1269,6 +1271,7 @@ fn candidate_retirement(
         public_key_bytes: identity.public_key_bytes.clone(),
         user_id: identity.user_id.clone(),
         storage_map: kept,
+        member: identity.member.clone(),
     };
     crate::mls::zeroizing_json(&retired)
 }

@@ -166,6 +166,7 @@ pub(crate) fn build_identity_with_capabilities(
         public_key_bytes: pub_bytes,
         user_id: user_id.clone(),
         storage_map,
+        member: None,
     };
 
     let bundle_bytes = crate::mls::zeroizing_json(&identity_bundle)?;

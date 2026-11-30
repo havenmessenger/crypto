@@ -791,6 +791,7 @@ mod suite_gate {
             public_key_bytes: pub_bytes,
             user_id: user_id.to_string(),
             storage_map,
+            member: None,
         };
         (kp_bytes, serde_json::to_vec(&bundle).unwrap())
     }
@@ -1181,6 +1182,7 @@ fn last_resort_identity(user_id: &str, now: i64) -> (Vec<u8>, Vec<u8>) {
         public_key_bytes: pub_bytes,
         user_id: user_id.to_string(),
         storage_map,
+        member: None,
     };
     (kp_bytes, serde_json::to_vec(&bundle).unwrap())
 }

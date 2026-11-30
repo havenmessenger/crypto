@@ -7,11 +7,13 @@
 
 pub mod authenticated_data;
 pub(crate) mod capabilities;
+pub mod carrier_binding;
 pub mod commit_refusal;
 pub mod entry_codec;
 pub mod groups;
 pub mod inspection;
 pub(crate) mod leaf_succession;
+pub mod member_leaf;
 pub mod own_message;
 pub mod pending;
 pub mod processing_error;
@@ -140,6 +142,10 @@ pub struct IdentityBundle {
     // key, like `GroupState::storage_map`.
     #[serde(serialize_with = "sorted_entries")]
     pub storage_map: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The member this identity's leaves are, when they carry a `did_webvh` credential and carrier bindings
+    /// ([`member_leaf`]). Absent, it is not written, so a bundle with Basic leaves serializes as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<member_leaf::MemberLeaf>,
 }
 
 impl Drop for IdentityBundle {
