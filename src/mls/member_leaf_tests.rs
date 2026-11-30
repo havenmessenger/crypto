@@ -9,6 +9,7 @@ use openmls_rust_crypto::OpenMlsRustCrypto;
 use super::*;
 use crate::credential::did_webvh_log::create_member_log;
 use crate::credential::did_webvh_points;
+use crate::credential::didwebvh_controller::DidLog;
 use crate::mimi::app_data::{
     mimi_add_key_packages, mimi_app_data_capabilities, mimi_create_group_app_data,
     mimi_generate_identity_app_data,
@@ -45,25 +46,29 @@ fn public_key(bundle: &[u8]) -> Vec<u8> {
 }
 
 /// A Basic app data identity, and the same identity made a member leaf carried by `device`.
-fn member(device: &SigningKey) -> (Vec<u8>, Vec<u8>, String, CarrierBinding) {
-    let (_, _, bundle) = mimi_generate_identity_app_data("dev1".to_owned(), now()).unwrap();
+fn member(device: &SigningKey) -> (Vec<u8>, Vec<u8>, DidLog, CarrierBinding) {
+    member_named("dev1", device)
+}
+
+/// [`member`], under `label`.
+fn member_named(label: &str, device: &SigningKey) -> (Vec<u8>, Vec<u8>, DidLog, CarrierBinding) {
+    let (_, _, bundle) = mimi_generate_identity_app_data(label.to_owned(), now()).unwrap();
     let leaf_key: [u8; 32] = public_key(&bundle).try_into().unwrap();
     let holder = derive_reader_keypair(&[5; 32], b"member leaf test holder").unwrap();
     let (log, _) = create_member_log(
         DOMAIN,
-        "dev1",
+        label,
         "2026-11-29T10:00:00Z",
         &[leaf_key],
-        &format!("mimi://{DOMAIN}/u/dev1"),
+        &format!("mimi://{DOMAIN}/u/{label}"),
         &[holder.public],
         &[],
     )
     .unwrap();
-    let scid = log.verified().scid().to_owned();
-    let binding = CarrierBinding::sign(device, FLEET, &scid, &leaf_key);
+    let binding = CarrierBinding::sign(device, FLEET, log.verified().scid(), &leaf_key);
     let credential = log.credential().unwrap().encode().unwrap();
     let member = set_member_leaf(bundle.clone(), credential, vec![binding]).unwrap();
-    (bundle, member, scid, binding)
+    (bundle, member, log, binding)
 }
 
 /// A bundle without a member leaf writes no member, and its KeyPackages carry no leaf extension and advertise what
@@ -87,7 +92,8 @@ fn a_basic_bundle_builds_what_it_always_built() {
 #[test]
 fn a_member_leafs_key_package_carries_its_credential_and_bindings() {
     let device = SigningKey::from_bytes(&[3; 32]);
-    let (_, member, scid, binding) = member(&device);
+    let (_, member, log, binding) = member(&device);
+    let scid = log.verified().scid().to_owned();
     let (_, added) = mimi_add_key_packages(member, 1, false, now()).unwrap();
     let leaf = key_package(&added[0]).leaf_node().clone();
     let did_webvh = CredentialType::Other(did_webvh_points().unwrap().credential_type());
@@ -199,4 +205,79 @@ fn a_member_leafs_own_update_keeps_its_bindings() {
         vec![binding],
         "PLANT-MEMBER-LEAF-UPDATE: an own update dropped the carrier bindings"
     );
+}
+
+/// What another member reads of a message a member leaf sent: the sender's carrier bindings, from the sender's leaf in
+/// the tree, each the binding its own carrier made. (Every member of a room holding a `did_webvh` leaf must support the
+/// credential type, RFC 9420 §7.2, so both members here are member leaves.)
+#[test]
+fn a_receiver_reads_the_senders_carrier_bindings_from_its_leaf() {
+    use crate::mimi::app_data::{mimi_commit_app_data_pending, Change};
+    use crate::mimi::{complete_welcome, prepare_welcome_retirement};
+    use crate::mls::groups::{decrypt_message, encrypt_message};
+    use crate::mls::CommitAcceptance;
+
+    let device = SigningKey::from_bytes(&[3; 32]);
+    let (_, member, log, binding) = member(&device);
+    let bob_device = SigningKey::from_bytes(&[4; 32]);
+    let (_, bob, _, bob_binding) = member_named("bob", &bob_device);
+    let (bob, added) = mimi_add_key_packages(bob, 1, false, now()).unwrap();
+    let bob_key_package = added[0].clone();
+    // A room with did_webvh members keeps the record of their heads, named in its app components (step 3's rules).
+    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let mut record = mls_didwebvh::DidWebvhHeads::new();
+    record.insert(mls_didwebvh::DidWebvhHead::from_log(log.verified()));
+    let mut named = vec![4u8];
+    named.extend_from_slice(&crate::mimi::didwebvh_rules::APP_COMPONENTS.to_be_bytes());
+    named.extend_from_slice(&heads.to_be_bytes());
+    let room = mimi_create_group_app_data(
+        "room".to_owned(),
+        member.clone(),
+        vec![
+            (crate::mimi::didwebvh_rules::APP_COMPONENTS, named),
+            (heads, record.encode().unwrap()),
+        ],
+    )
+    .unwrap();
+    let nothing = |_: u16, _: Option<&[u8]>, _: &[Change<'_>]| -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(None)
+    };
+    let mut pending = mimi_commit_app_data_pending(
+        room.clone(),
+        member.clone(),
+        vec![bob_key_package],
+        Vec::new(),
+        Vec::new(),
+        &nothing,
+        Vec::new(),
+    )
+    .unwrap();
+    let welcome = pending.welcome().unwrap().to_vec();
+    pending.bind_submission(b"submission").unwrap();
+    let acceptance = CommitAcceptance::new(
+        pending.group_id(),
+        pending.predecessor_epoch(),
+        pending.commit(),
+        b"submission",
+    );
+    let member_state = pending
+        .confirm(&room, &acceptance)
+        .unwrap()
+        .into_bytes()
+        .to_vec();
+    let prepared =
+        prepare_welcome_retirement(welcome, bob.clone(), Vec::new(), String::new()).unwrap();
+    let (bob_state, _) = complete_welcome(prepared).unwrap();
+
+    let (member_state, sent) =
+        encrypt_message(member_state, member.clone(), b"hello".to_vec()).unwrap();
+    let (bob_state, _, sender) = decrypt_message(bob_state, bob.clone(), sent).unwrap();
+    assert_eq!(
+        sender.carrier_bindings,
+        vec![binding],
+        "PLANT-SENDER-BINDINGS: the receiver did not read the sender leaf's bindings"
+    );
+    let (_, from_bob) = encrypt_message(bob_state, bob, b"hi".to_vec()).unwrap();
+    let (_, _, from) = decrypt_message(member_state, member, from_bob).unwrap();
+    assert_eq!(from.carrier_bindings, vec![bob_binding]);
 }
