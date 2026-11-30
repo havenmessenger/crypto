@@ -405,3 +405,60 @@ fn a_public_key_hashes_as_the_reference_controller_hashes_its_update_key() {
         assert_eq!(key_hash_of(&public), key(seed).key_hash());
     }
 }
+
+/// A log read back from its `did.jsonl` bytes is the log that wrote them, entry for entry; bytes that are not a log, or
+/// a log whose entries do not verify, are refused.
+#[test]
+fn a_log_reads_back_from_its_did_jsonl_bytes() {
+    let mut log = DidLog::create(
+        "example.com",
+        "alice",
+        T1,
+        &Parameters {
+            update_keys: Some(vec![key(1).multikey()]),
+            next_key_hashes: Some(vec![key(2).key_hash()]),
+            portable: true,
+        },
+        &key(1),
+        &[device(10)],
+    )
+    .unwrap();
+    log.append(
+        T2,
+        &Parameters {
+            update_keys: Some(vec![key(2).multikey()]),
+            next_key_hashes: Some(vec![key(3).key_hash()]),
+            portable: false,
+        },
+        &key(2),
+        &[device(10), device(11)],
+    )
+    .unwrap();
+    let read = DidLog::from_did_log(&log.did_log()).unwrap();
+    assert_eq!(read.lines(), log.lines());
+    assert_eq!(read.lines().len(), 2);
+    assert_eq!(read.verified().scid(), log.verified().scid());
+    assert_eq!(read.did_log(), log.did_log());
+
+    for not_a_log in [&b""[..], b"\n", b"\xff\n", b"{\"no\": \"newline\"}"] {
+        assert_eq!(
+            DidLog::from_did_log(not_a_log).err(),
+            Some(ControllerError::NotALog),
+            "{not_a_log:?}"
+        );
+    }
+    // The second entry is changed, so a reader keeping the entries that do verify would still answer.
+    let mut tampered = log.did_log();
+    let second = tampered.iter().position(|b| *b == b'\n').unwrap() + 1;
+    let at = second + tampered[second..].iter().position(|b| *b == b'a').unwrap();
+    tampered[at] = b'b';
+    assert!(
+        matches!(
+            DidLog::from_did_log(&tampered),
+            Err(ControllerError::Invalid(_) | ControllerError::TooLong(_))
+        ),
+        "PLANT-CONTROLLER-FROM-DID-LOG: a log that does not verify was read back"
+    );
+    let first_only = DidLog::from_did_log(&log.prefix(1).unwrap().did_log()).unwrap();
+    assert_eq!(first_only.lines(), &log.lines()[..1]);
+}

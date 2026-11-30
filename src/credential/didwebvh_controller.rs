@@ -102,6 +102,9 @@ pub enum ControllerError {
     /// A later entry sets `portable`, which only a first entry can.
     #[error("only a first entry can make a DID portable")]
     Portable,
+    /// The bytes are not a `did.jsonl` log: not UTF-8, empty, or not ending in a newline.
+    #[error("the bytes are not a did.jsonl log")]
+    NotALog,
 }
 
 /// The parameters of a log entry this module writes.
@@ -307,6 +310,24 @@ impl DidLog {
     /// (§Adding a Device, step 4).
     pub fn credential(&self) -> Result<DidWebvhCredential, ControllerError> {
         credential_of(&self.lines)
+    }
+
+    /// The log `did_log` holds: `did.jsonl` bytes as [`Self::did_log`] writes them, one entry per line, each line
+    /// ending in a newline. Refused when the bytes are not such a log, and when the log does not verify, so a [`DidLog`]
+    /// read back is one members will accept, as a written one is.
+    pub fn from_did_log(did_log: &[u8]) -> Result<Self, ControllerError> {
+        let text = std::str::from_utf8(did_log).map_err(|_| ControllerError::NotALog)?;
+        let body = text
+            .strip_suffix('\n')
+            .filter(|body| !body.is_empty())
+            .ok_or(ControllerError::NotALog)?;
+        Self::checked(body.split('\n').map(str::to_owned).collect())
+    }
+
+    /// The log's entries, in order: one `did.jsonl` line each, without its newline.
+    #[must_use]
+    pub fn lines(&self) -> &[String] {
+        &self.lines
     }
 
     /// The log as it was at version `version_number` (1 is the first entry): what a device that has not updated its
