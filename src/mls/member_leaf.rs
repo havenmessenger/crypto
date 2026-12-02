@@ -155,12 +155,51 @@ pub(crate) mod app_data {
         });
         Ok(crate::mls::zeroizing_json(&identity)?.to_vec())
     }
+
+    /// Why a group is not created for a member: the bundle given holds no member leaf ([`set_member_leaf`]).
+    pub const NO_MEMBER_LEAF: &str =
+        "the bundle holds no member leaf, so no member's group is created from it";
+
+    /// A new MIMI room's group, created by the member leaf `bundle_bytes` holds: an app data room
+    /// (`mimi_create_group_app_data`) whose `app_components` name the `did_webvh_heads` record and whose record holds the
+    /// creator's log head ([`crate::mimi::didwebvh_rules::founding_components`]), so the group meets the credential's
+    /// group rules from its first epoch. Refused with [`NO_MEMBER_LEAF`] for a bundle without a member leaf, and when
+    /// the member's credential does not verify or authorize the bundle's signature key.
+    pub fn mimi_create_member_group(
+        group_id: String,
+        bundle_bytes: Vec<u8>,
+    ) -> anyhow::Result<Vec<u8>> {
+        let bundle_bytes = Zeroizing::new(bundle_bytes);
+        let identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
+            .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
+        let member = identity
+            .member
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!(NO_MEMBER_LEAF))?;
+        let read_as = Credential::new(did_webvh_type()?, member.credential.clone());
+        let Some(MemberCredential::DidWebvh(credential)) =
+            read(&read_as, &identity.public_key_bytes)
+        else {
+            anyhow::bail!(
+                "the member's credential does not verify or does not authorize this bundle's signature key"
+            );
+        };
+        let components = crate::mimi::didwebvh_rules::founding_components(&credential.into_log())?;
+        crate::mimi::app_data::mimi_create_group_app_data(
+            group_id,
+            bundle_bytes.to_vec(),
+            components,
+        )
+    }
 }
 
 #[cfg(feature = "did-webvh")]
 pub(crate) use app_data::{app_data_credential, member_capabilities, member_leaf_extensions};
 #[cfg(feature = "did-webvh")]
-pub use app_data::{carrier_bindings, key_package_carrier_bindings, set_member_leaf};
+pub use app_data::{
+    carrier_bindings, key_package_carrier_bindings, mimi_create_member_group, set_member_leaf,
+    NO_MEMBER_LEAF,
+};
 
 #[cfg(all(test, feature = "did-webvh"))]
 #[path = "member_leaf_tests.rs"]

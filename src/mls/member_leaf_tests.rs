@@ -308,3 +308,88 @@ fn a_key_packages_bindings_are_read_from_its_bytes_and_only_when_it_verifies() {
         "PLANT-KP-BINDINGS-VERIFY: a binding altered after the package was signed was read"
     );
 }
+
+/// A member's group is founded by its member leaf with the heads record already named and holding the founder's log
+/// head, so adding another member, that member joining, and the two exchanging messages all pass the credential's
+/// group rules from the first epoch.
+#[test]
+fn a_member_founds_a_group_that_meets_the_credentials_rules_from_its_first_epoch() {
+    use crate::mimi::app_data::{mimi_commit_app_data_pending, Change};
+    use crate::mimi::{complete_welcome, prepare_welcome_retirement};
+    use crate::mls::groups::{decrypt_message, encrypt_message};
+    use crate::mls::CommitAcceptance;
+
+    let device = SigningKey::from_bytes(&[8; 32]);
+    let (_, founder, founder_log, _) = member(&device);
+    let bob_device = SigningKey::from_bytes(&[9; 32]);
+    let (_, bob, _, _) = member_named("bob", &bob_device);
+    let (bob, added) = mimi_add_key_packages(bob, 1, false, now()).unwrap();
+    let room = mimi_create_member_group("room".to_owned(), founder.clone())
+        .expect("a member leaf founds its group");
+    let opened = crate::mls::pending::open_group(room.clone(), founder.clone()).unwrap();
+    let context = opened.group.extensions();
+    assert!(
+        crate::mimi::didwebvh_rules::names_heads(context),
+        "PLANT-MEMBER-GROUP-HEADS: the founded group's app components name the heads record"
+    );
+    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let record = mls_didwebvh::DidWebvhHeads::decode(
+        context
+            .app_data_dictionary()
+            .and_then(|dictionary| dictionary.dictionary().get(&heads))
+            .expect("PLANT-MEMBER-GROUP-HEADS: the founded group holds the heads record"),
+    )
+    .unwrap();
+    assert!(
+        record.get(founder_log.verified().scid()).is_some(),
+        "PLANT-MEMBER-GROUP-HEADS: the record holds the founder's head"
+    );
+    drop(opened);
+    let nothing = |_: u16, _: Option<&[u8]>, _: &[Change<'_>]| -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(None)
+    };
+    let mut pending = mimi_commit_app_data_pending(
+        room.clone(),
+        founder.clone(),
+        vec![added[0].clone()],
+        Vec::new(),
+        Vec::new(),
+        &nothing,
+        Vec::new(),
+    )
+    .expect("PLANT-MEMBER-GROUP-HEADS: adding a member to a member's group passes the credential's rules");
+    let welcome = pending.welcome().unwrap().to_vec();
+    pending.bind_submission(b"submission").unwrap();
+    let acceptance = CommitAcceptance::new(
+        pending.group_id(),
+        pending.predecessor_epoch(),
+        pending.commit(),
+        b"submission",
+    );
+    let founder_state = pending
+        .confirm(&room, &acceptance)
+        .unwrap()
+        .into_bytes()
+        .to_vec();
+    let prepared =
+        prepare_welcome_retirement(welcome, bob.clone(), Vec::new(), String::new()).unwrap();
+    let (bob_state, _) =
+        complete_welcome(prepared).expect("the added member joins the member's group");
+    let (_, sent) = encrypt_message(founder_state, founder, b"hello".to_vec()).unwrap();
+    let (_, plaintext, _) = decrypt_message(bob_state, bob, sent).unwrap();
+    assert_eq!(plaintext, b"hello");
+}
+
+/// A group is founded for a member only from a bundle that holds a member leaf: a plain bundle is refused by name.
+#[test]
+fn a_bundle_without_a_member_leaf_founds_no_members_group() {
+    let device = SigningKey::from_bytes(&[10; 32]);
+    let (plain, _, _, _) = member(&device);
+    let refused = mimi_create_member_group("room".to_owned(), plain)
+        .err()
+        .unwrap_or_else(|| {
+            panic!("PLANT-MEMBER-GROUP-PLAIN: a plain bundle founded a member's group")
+        })
+        .to_string();
+    assert_eq!(refused, NO_MEMBER_LEAF);
+}

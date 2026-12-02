@@ -224,6 +224,25 @@ pub fn join_on_records(
     rules::check_join(heads.unwrap_or(&empty), &as_leaves(leaves)).map_err(rule)
 }
 
+/// The app data components a room founded by the `did_webvh` member `log` starts with: `app_components` naming the
+/// record, and the record holding `log`'s head, so the room's first epoch already meets the draft's GroupContext
+/// requirements and every Commit after it is checked against the record. Refused when this process reads no `did_webvh`
+/// credential.
+pub fn founding_components(log: &VerifiedLog) -> anyhow::Result<Vec<(u16, Vec<u8>)>> {
+    let heads = heads_component()
+        .ok_or_else(|| anyhow::anyhow!("did_webvh credentials are not read in this deployment"))?;
+    let mut record = mls_didwebvh::DidWebvhHeads::new();
+    record.insert(mls_didwebvh::DidWebvhHead::from_log(log));
+    let record = record
+        .encode()
+        .map_err(|_| anyhow::anyhow!("the did_webvh_heads record does not encode"))?;
+    // `ComponentID component_ids<V>`: two IDs, four bytes, behind a one-byte RFC 9420 length.
+    let mut named = vec![4u8];
+    named.extend_from_slice(&APP_COMPONENTS.to_be_bytes());
+    named.extend_from_slice(&heads.to_be_bytes());
+    Ok(vec![(APP_COMPONENTS, named), (heads, record)])
+}
+
 /// Why a `did_webvh` member is refused in a room whose state does not live in the app data dictionary: such a room
 /// cannot name the record in its `app_components`, so the draft makes any group holding a `did_webvh` leaf there
 /// invalid.
