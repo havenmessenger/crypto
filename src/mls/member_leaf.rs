@@ -43,7 +43,7 @@ pub(crate) mod app_data {
     use crate::credential::{did_webvh_points, read, MemberCredential};
 
     /// The `did_webvh` credential type this build reads, or a refusal when the code points are turned off.
-    fn did_webvh_type() -> anyhow::Result<CredentialType> {
+    pub fn did_webvh_type() -> anyhow::Result<CredentialType> {
         let points = did_webvh_points().ok_or_else(|| {
             anyhow::anyhow!("did_webvh credentials are not read in this deployment")
         })?;
@@ -169,6 +169,25 @@ pub(crate) mod app_data {
         group_id: String,
         bundle_bytes: Vec<u8>,
     ) -> anyhow::Result<Vec<u8>> {
+        mimi_create_member_group_with(group_id, bundle_bytes, Vec::new())
+    }
+
+    /// Why a group is not created with the components given: one of them has the id of `app_components`, of the
+    /// `did_webvh_heads` record, or of a component given before it. The first two are the member's own founding
+    /// components, which are never replaced or merged.
+    pub const COMPONENT_ID_TAKEN: &str =
+        "a component given for the member's group has an id that is already taken";
+
+    /// [`mimi_create_member_group`], with `components` (id, value) in the group's app data dictionary beside the
+    /// member's own founding components: the state a room's hub hands its creator (its roles list, base room policy and
+    /// operational policy) and the room's participant list, as the caller encodes them. Refused with
+    /// [`COMPONENT_ID_TAKEN`], before any group is made, when a given component's id is that of `app_components`, of
+    /// the heads record, or of one given before it.
+    pub fn mimi_create_member_group_with(
+        group_id: String,
+        bundle_bytes: Vec<u8>,
+        components: Vec<(u16, Vec<u8>)>,
+    ) -> anyhow::Result<Vec<u8>> {
         let bundle_bytes = Zeroizing::new(bundle_bytes);
         let identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
             .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
@@ -184,12 +203,15 @@ pub(crate) mod app_data {
                 "the member's credential does not verify or does not authorize this bundle's signature key"
             );
         };
-        let components = crate::mimi::didwebvh_rules::founding_components(&credential.into_log())?;
-        crate::mimi::app_data::mimi_create_group_app_data(
-            group_id,
-            bundle_bytes.to_vec(),
-            components,
-        )
+        let mut all = crate::mimi::didwebvh_rules::founding_components(&credential.into_log())?;
+        for (id, value) in components {
+            anyhow::ensure!(
+                all.iter().all(|(taken, _)| *taken != id),
+                COMPONENT_ID_TAKEN
+            );
+            all.push((id, value));
+        }
+        crate::mimi::app_data::mimi_create_group_app_data(group_id, bundle_bytes.to_vec(), all)
     }
 }
 
@@ -197,8 +219,8 @@ pub(crate) mod app_data {
 pub(crate) use app_data::{app_data_credential, member_capabilities, member_leaf_extensions};
 #[cfg(feature = "did-webvh")]
 pub use app_data::{
-    carrier_bindings, key_package_carrier_bindings, mimi_create_member_group, set_member_leaf,
-    NO_MEMBER_LEAF,
+    carrier_bindings, key_package_carrier_bindings, mimi_create_member_group,
+    mimi_create_member_group_with, set_member_leaf, COMPONENT_ID_TAKEN, NO_MEMBER_LEAF,
 };
 
 #[cfg(all(test, feature = "did-webvh"))]

@@ -14,6 +14,8 @@ pub mod groups;
 pub mod inspection;
 pub(crate) mod leaf_succession;
 pub mod member_leaf;
+#[cfg(feature = "did-webvh")]
+pub mod member_signature;
 pub mod own_message;
 pub mod pending;
 pub mod processing_error;

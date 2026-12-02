@@ -1,0 +1,107 @@
+//! A member leaf's signature over a MIMI object that is not an MLS one, under a label from a closed set.
+//!
+//! RFC 9420 §5.1.2 `SignWithLabel` separates what a key signs only by its label. A function that signed under any label
+//! a caller named would sign `LeafNodeTBS`, `FramedContentTBS` or `KeyPackageTBS` content with the member's leaf key, and
+//! so stand in for the member in its groups. So the label here is [`MimiSignLabel`], whose every value is a MIMI label
+//! that no MLS structure uses, and no other label can be named. The leaf's private key is read inside the call and never
+//! returned.
+
+use openmls::prelude::*;
+use openmls_traits::signatures::Signer as _;
+use tls_codec::{Serialize as _, VLBytes};
+use zeroize::Zeroizing;
+
+use super::member_leaf::app_data::did_webvh_type;
+use super::member_leaf::NO_MEMBER_LEAF;
+use super::{IdentityBundle, MlsSigner};
+use crate::credential::{read, MemberCredential};
+
+/// What a member leaf may sign outside MLS: one value per MIMI signature this crate makes. No label can be named any
+/// other way:
+///
+/// ```compile_fail
+/// let _ = crypto_core::mls::member_signature::mimi_sign_as_member(Vec::new(), "LeafNodeTBS", b"");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MimiSignLabel {
+    /// protocol-07 §5.2: `key_material_request_signature`, over `KeyMaterialRequestTBS`.
+    KeyMaterialRequest,
+}
+
+impl MimiSignLabel {
+    /// Every label, for the check that none is a label MLS signs under.
+    pub const ALL: [Self; 1] = [Self::KeyMaterialRequest];
+
+    /// The label as `SignWithLabel` writes it: `"MLS 1.0 "` and the structure's name.
+    const fn label(self) -> &'static [u8] {
+        match self {
+            Self::KeyMaterialRequest => b"MLS 1.0 KeyMaterialRequestTBS",
+        }
+    }
+}
+
+/// A member leaf's signature, with what a verifier reads it under: the leaf's signature public key and its credential.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberSignature {
+    /// `SignWithLabel(leaf key, label, content)`.
+    pub signature: Vec<u8>,
+    /// The leaf's signature public key.
+    pub signature_key: Vec<u8>,
+    /// The leaf's `did_webvh` credential, TLS-encoded as an MLS `Credential`.
+    pub credential: Vec<u8>,
+}
+
+/// The bytes `SignWithLabel` signs: `SignContent { opaque label<V>; opaque content<V>; }`.
+pub(crate) fn sign_content(label: MimiSignLabel, content: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    for field in [label.label(), content] {
+        VLBytes::new(field.to_vec())
+            .tls_serialize(&mut out)
+            .map_err(|e| anyhow::anyhow!("SignContent does not encode: {e:?}"))?;
+    }
+    Ok(out)
+}
+
+/// Sign `content` under `label` with the member leaf `bundle_bytes` holds. Refused with [`NO_MEMBER_LEAF`] for a bundle
+/// without a member leaf, and when the member's credential does not verify or does not authorize the bundle's signature
+/// key, so a signature is only ever made by a key the member's log authorizes.
+pub fn mimi_sign_as_member(
+    bundle_bytes: Vec<u8>,
+    label: MimiSignLabel,
+    content: &[u8],
+) -> anyhow::Result<MemberSignature> {
+    let bundle_bytes = Zeroizing::new(bundle_bytes);
+    let mut identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
+        .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
+    let member = identity
+        .member
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!(NO_MEMBER_LEAF))?;
+    let credential = Credential::new(did_webvh_type()?, member.credential.clone());
+    anyhow::ensure!(
+        matches!(
+            read(&credential, &identity.public_key_bytes),
+            Some(MemberCredential::DidWebvh(_))
+        ),
+        "the member's credential does not verify or does not authorize this bundle's signature key"
+    );
+    let signer = MlsSigner {
+        key: Zeroizing::new(std::mem::take(&mut identity.private_key)),
+        scheme: identity.signature_scheme,
+    };
+    let signature = signer
+        .sign(&sign_content(label, content)?)
+        .map_err(|e| anyhow::anyhow!("the member leaf's key did not sign: {e:?}"))?;
+    let credential = credential
+        .tls_serialize_detached()
+        .map_err(|e| anyhow::anyhow!("the member's credential does not encode: {e:?}"))?;
+    Ok(MemberSignature {
+        signature,
+        signature_key: identity.public_key_bytes.clone(),
+        credential,
+    })
+}
+
+#[cfg(test)]
+#[path = "member_signature_tests.rs"]
+mod tests;

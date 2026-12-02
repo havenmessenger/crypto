@@ -393,3 +393,67 @@ fn a_bundle_without_a_member_leaf_founds_no_members_group() {
         .to_string();
     assert_eq!(refused, NO_MEMBER_LEAF);
 }
+
+/// A member's group founded with the components a room's hub hands its creator holds them beside the member's own
+/// founding components: `app_components` naming the heads record, and the record holding the founder's head.
+#[test]
+fn a_member_founds_a_group_with_the_components_given_beside_its_own() {
+    let device = SigningKey::from_bytes(&[11; 32]);
+    let (_, founder, founder_log, _) = member(&device);
+    let given = vec![
+        (0x8001_u16, b"roles".to_vec()),
+        (0x8002_u16, b"policy".to_vec()),
+    ];
+    let room = mimi_create_member_group_with("room".to_owned(), founder.clone(), given.clone())
+        .expect("a member founds its group with the components given");
+    let opened = crate::mls::pending::open_group(room, founder).unwrap();
+    let dictionary = opened
+        .group
+        .extensions()
+        .app_data_dictionary()
+        .expect("the group keeps its state in the app data dictionary")
+        .dictionary();
+    for (id, value) in &given {
+        assert_eq!(
+            dictionary.get(id),
+            Some(value.as_slice()),
+            "PLANT-MEMBER-GROUP-WITH: the group holds each component given"
+        );
+    }
+    assert!(
+        crate::mimi::didwebvh_rules::names_heads(opened.group.extensions()),
+        "PLANT-MEMBER-GROUP-WITH: the founding components stay beside the given ones"
+    );
+    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let record = mls_didwebvh::DidWebvhHeads::decode(dictionary.get(&heads).unwrap()).unwrap();
+    assert!(record.get(founder_log.verified().scid()).is_some());
+}
+
+/// A component given with the id of `app_components`, of the heads record, or of one given before it founds no group:
+/// each is refused by name, so the member's own founding components are never replaced.
+#[test]
+fn a_component_given_with_a_taken_id_founds_no_group() {
+    let device = SigningKey::from_bytes(&[12; 32]);
+    let (_, founder, _, _) = member(&device);
+    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let cases = [
+        (
+            "app_components",
+            vec![(crate::mimi::didwebvh_rules::APP_COMPONENTS, vec![2, 0, 1])],
+        ),
+        ("the heads record", vec![(heads, b"not a record".to_vec())]),
+        (
+            "a repeated id",
+            vec![(0x8001, b"one".to_vec()), (0x8001, b"two".to_vec())],
+        ),
+    ];
+    for (case, components) in cases {
+        let refused = mimi_create_member_group_with("room".to_owned(), founder.clone(), components)
+            .err()
+            .unwrap_or_else(|| {
+                panic!("PLANT-MEMBER-GROUP-TAKEN-ID: a component with the id of {case} founded a group")
+            })
+            .to_string();
+        assert_eq!(refused, COMPONENT_ID_TAKEN, "{case}");
+    }
+}
