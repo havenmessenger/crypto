@@ -215,6 +215,43 @@ pub(crate) mod app_data {
     }
 }
 
+/// One leaf of a group a member holds, with what a reader needs to tell which device carries it: the leaf's signature
+/// key and the carrier bindings it holds. Unlike a view ([`crate::mimi::view`]), this carries a public key, the one the
+/// bindings are made over.
+#[cfg(feature = "did-webvh")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupMemberLeaf {
+    pub index: u32,
+    pub credential_type: u16,
+    /// The credential's content (RFC 9420 §5.3: the bytes after the credential type).
+    pub credential: Vec<u8>,
+    pub signature_key: Vec<u8>,
+    /// Empty when the leaf carries none or they do not read, so a reader that requires a binding refuses the leaf.
+    pub carrier_bindings: Vec<CarrierBinding>,
+}
+
+/// Every leaf of the group `group_state_bytes` holds, in leaf order, with its signature key and carrier bindings. Reading
+/// changes no state.
+#[cfg(feature = "did-webvh")]
+pub fn group_member_leaves(group_state_bytes: &[u8]) -> anyhow::Result<Vec<GroupMemberLeaf>> {
+    crate::mimi::view::with_loaded_group(group_state_bytes, |group| {
+        let public = group.public_group();
+        Ok(group
+            .members()
+            .map(|member| GroupMemberLeaf {
+                index: member.index.u32(),
+                credential_type: member.credential.credential_type().into(),
+                credential: member.credential.serialized_content().to_vec(),
+                carrier_bindings: public
+                    .leaf(member.index)
+                    .and_then(carrier_bindings)
+                    .unwrap_or_default(),
+                signature_key: member.signature_key,
+            })
+            .collect())
+    })
+}
+
 #[cfg(feature = "did-webvh")]
 pub(crate) use app_data::{app_data_credential, member_capabilities, member_leaf_extensions};
 #[cfg(feature = "did-webvh")]

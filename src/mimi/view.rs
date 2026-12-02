@@ -72,8 +72,13 @@ pub struct MimiCommitSummary {
     pub path_present: bool,
 }
 
-/// The view of the group `group_state_bytes` holds. Refuses state that does not decode or holds no group.
-pub fn mimi_group_view(group_state_bytes: &[u8]) -> anyhow::Result<MimiGroupView> {
+/// `read` of the group `group_state_bytes` holds, loaded into a scratch provider whose storage is wiped when it is
+/// dropped, so reading changes no state. Refuses state that does not decode or holds no group; loading can panic on
+/// corrupt local state, and a read is read-only, so that state is refused too.
+pub(crate) fn with_loaded_group<T>(
+    group_state_bytes: &[u8],
+    read: impl FnOnce(&MlsGroup) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let mut state: GroupState = serde_json::from_slice(group_state_bytes)
         .map_err(|_| anyhow::anyhow!("Invalid local MLS group state"))?;
     let group_id = GroupId::from_slice(&state.group_id);
@@ -85,11 +90,18 @@ pub fn mimi_group_view(group_state_bytes: &[u8]) -> anyhow::Result<MimiGroupView
         .write()
         .map_err(|_| anyhow::anyhow!("Local MLS view storage is unavailable"))? =
         std::mem::take(&mut state.storage_map).into_iter().collect();
-    // Loading can panic on corrupt local state; a view is read-only, so that state is refused instead.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let group = MlsGroup::load(provider.0.storage(), &group_id)
             .map_err(|_| anyhow::anyhow!("Local MLS group does not load"))?
             .ok_or_else(|| anyhow::anyhow!("Local MLS group is missing"))?;
+        read(&group)
+    }))
+    .map_err(|_| anyhow::anyhow!("Invalid local MLS group state"))?
+}
+
+/// The view of the group `group_state_bytes` holds. Refuses state that does not decode or holds no group.
+pub fn mimi_group_view(group_state_bytes: &[u8]) -> anyhow::Result<MimiGroupView> {
+    with_loaded_group(group_state_bytes, |group| {
         let public = group.public_group();
         let leaves = group
             .members()
@@ -134,8 +146,7 @@ pub fn mimi_group_view(group_state_bytes: &[u8]) -> anyhow::Result<MimiGroupView
                 .collect(),
             components,
         })
-    }))
-    .map_err(|_| anyhow::anyhow!("Invalid local MLS group state"))?
+    })
 }
 
 /// The view of a KeyPackage, from its TLS encoding (as published). Its signature is checked first (RFC 9420 §10.1), so

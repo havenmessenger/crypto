@@ -457,3 +457,42 @@ fn a_component_given_with_a_taken_id_founds_no_group() {
         assert_eq!(refused, COMPONENT_ID_TAKEN, "{case}");
     }
 }
+
+/// A member's group lists each leaf with its signature key and the bindings it carries, read without the member's
+/// bundle: a reader verifies each binding under the device keys it knows, and a binding by a device it does not know
+/// verifies under none of them.
+#[test]
+fn a_groups_member_leaves_carry_their_keys_and_bindings() {
+    let device = SigningKey::from_bytes(&[6; 32]);
+    let stranger = SigningKey::from_bytes(&[7; 32]);
+    let (bundle, member, log, binding) = member(&device);
+    let state = mimi_create_member_group("room".to_owned(), member).unwrap();
+    let leaves = group_member_leaves(&state).expect("a member reads its group's leaves");
+    assert_eq!(leaves.len(), 1);
+    let leaf = &leaves[0];
+    assert_eq!(leaf.index, 0);
+    assert_eq!(leaf.signature_key, public_key(&bundle));
+    assert_eq!(
+        leaf.carrier_bindings,
+        vec![binding],
+        "PLANT-LEAF-BINDINGS: the leaf's bindings are listed"
+    );
+    let scid = log.verified().scid();
+    assert!(binding.verifies(&device.verifying_key(), FLEET, scid, &leaf.signature_key));
+    assert!(
+        !binding.verifies(&stranger.verifying_key(), FLEET, scid, &leaf.signature_key),
+        "a binding verifies only under its carrier's key"
+    );
+}
+
+/// A group of Basic leaves lists them with no bindings, and state that is no group is refused.
+#[test]
+fn a_basic_groups_leaves_carry_no_bindings_and_no_state_is_refused() {
+    let (_, _, bundle) = mimi_generate_identity_app_data("plain".to_owned(), now()).unwrap();
+    let state = mimi_create_group_app_data("room".to_owned(), bundle.clone(), Vec::new()).unwrap();
+    let leaves = group_member_leaves(&state).unwrap();
+    assert_eq!(leaves.len(), 1);
+    assert_eq!(leaves[0].signature_key, public_key(&bundle));
+    assert!(leaves[0].carrier_bindings.is_empty());
+    assert!(group_member_leaves(b"not a group").is_err());
+}
