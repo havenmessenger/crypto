@@ -50,10 +50,15 @@ pub(crate) mod app_data {
         Ok(CredentialType::Other(points.credential_type()))
     }
 
-    /// The extensions a member's group keeps its state in: the app data dictionary.
-    const ROOM_EXTENSIONS: [ExtensionType; 1] = [ExtensionType::AppDataDictionary];
-    /// The proposals a member's group changes its state with: `AppDataUpdate`.
-    const ROOM_PROPOSALS: [ProposalType; 1] = [ProposalType::AppDataUpdate];
+    use crate::mimi::app_data::{ROOM_CREDENTIALS, ROOM_EXTENSIONS, ROOM_PROPOSALS};
+
+    /// The credential types a member's group needs a joiner to support: those every app data room requires, and the
+    /// `did_webvh` type this build reads, which its members' leaves carry.
+    fn member_credentials() -> anyhow::Result<Vec<CredentialType>> {
+        let mut credentials = ROOM_CREDENTIALS.to_vec();
+        credentials.push(did_webvh_type()?);
+        Ok(credentials)
+    }
 
     /// What a member leaf advertises: the app data room's capabilities, and the `did_webvh` credential type.
     pub fn member_capabilities() -> anyhow::Result<Capabilities> {
@@ -62,19 +67,24 @@ pub(crate) mod app_data {
             Some(&[crate::suite_policy::mls_generation_suite()]),
             Some(&ROOM_EXTENSIONS),
             Some(&ROOM_PROPOSALS),
-            Some(&[CredentialType::Basic, did_webvh_type()?]),
+            Some(&member_credentials()?),
         ))
     }
 
     /// What a `KeyPackage` must support to join a member's group, as a TLS-encoded `RequiredCapabilities` extension:
-    /// the group's app data dictionary and `AppDataUpdate`, and the `did_webvh` credential type its members' leaves carry
-    /// (the type this build reads). A request for another user's `KeyPackage` names it, so the user's provider answers
-    /// with one the group can add. Refused when `did_webvh` credentials are not read in this deployment.
+    /// what the group requires of every member (the app data dictionary, `AppDataUpdate` and the Basic credential type),
+    /// and the `did_webvh` credential type its members' leaves carry (the type this build reads). A request for another
+    /// user's `KeyPackage` names it, so the user's provider answers with one the group can add. Refused when `did_webvh`
+    /// credentials are not read in this deployment.
     pub fn member_required_capabilities() -> anyhow::Result<Vec<u8>> {
         use openmls::prelude::tls_codec::Serialize as _;
-        RequiredCapabilitiesExtension::new(&ROOM_EXTENSIONS, &ROOM_PROPOSALS, &[did_webvh_type()?])
-            .tls_serialize_detached()
-            .map_err(|e| anyhow::anyhow!("the required capabilities do not encode: {e:?}"))
+        RequiredCapabilitiesExtension::new(
+            &ROOM_EXTENSIONS,
+            &ROOM_PROPOSALS,
+            &member_credentials()?,
+        )
+        .tls_serialize_detached()
+        .map_err(|e| anyhow::anyhow!("the required capabilities do not encode: {e:?}"))
     }
 
     /// The credential an app data room's leaf for `identity` carries: its member credential when it has one, otherwise

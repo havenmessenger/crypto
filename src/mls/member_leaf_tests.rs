@@ -2,7 +2,7 @@
 //! builds exactly what it built before; and every path that builds only Basic leaves refuses a member leaf's bundle.
 
 use ed25519_dalek::SigningKey;
-use openmls::prelude::tls_codec::Deserialize as _;
+use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 
@@ -586,11 +586,12 @@ fn a_key_package_meeting_the_required_capabilities_is_added_to_a_members_group()
     .is_err());
 }
 
-/// At the default code points the encoding is the one mimid asks KeyPackages for when it requests key material for a
-/// did_webvh room: the app data dictionary extension (0x0006), the AppDataUpdate proposal (0x0008) and the did_webvh
-/// credential type (0x0008), each a two-byte list. A change on either side shows here.
+/// At the default code points the encoding asks for a superset of what mimid asks KeyPackages for when it requests key
+/// material for a did_webvh room (the app data dictionary extension 0x0006, the AppDataUpdate proposal 0x0008 and the
+/// did_webvh credential type 0x0008): the Basic credential type (0x0001) as well, which a member group requires of every
+/// joiner. A change on either side shows here.
 #[test]
-fn the_required_capabilities_are_mimids_for_a_did_webvh_room() {
+fn the_required_capabilities_are_a_superset_of_mimids_ask_for_a_did_webvh_room() {
     assert_eq!(
         did_webvh_points().unwrap().credential_type(),
         mls_didwebvh::CodePoints::DEFAULT.credential_type(),
@@ -598,7 +599,58 @@ fn the_required_capabilities_are_mimids_for_a_did_webvh_room() {
     );
     assert_eq!(
         member_required_capabilities().unwrap(),
-        vec![0x02, 0x00, 0x06, 0x02, 0x00, 0x08, 0x02, 0x00, 0x08],
+        vec![0x02, 0x00, 0x06, 0x02, 0x00, 0x08, 0x04, 0x00, 0x01, 0x00, 0x08],
         "PLANT-REQUIRED-CAPS-BYTES"
     );
+}
+
+/// A KeyPackage advertising exactly what `member_required_capabilities` asks (and openmls's defaults), as a far
+/// provider may answer a request with: a member group adds it, so a package meeting the request is one the group takes.
+#[test]
+fn a_key_package_advertising_only_the_required_capabilities_is_added_to_a_members_group() {
+    let required = RequiredCapabilitiesExtension::tls_deserialize_exact(
+        member_required_capabilities().unwrap(),
+    )
+    .unwrap();
+    let (_, founder, _, _) = member_named("ana", &SigningKey::from_bytes(&[13; 32]));
+    let state = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+    let (_, joiner, _, _) = member_named("ben", &SigningKey::from_bytes(&[14; 32]));
+    let identity: IdentityBundle = serde_json::from_slice(&joiner).unwrap();
+    let member = identity.member.as_ref().unwrap();
+    let signer = crate::mls::MlsSigner {
+        key: zeroize::Zeroizing::new(identity.private_key.clone()),
+        scheme: identity.signature_scheme,
+    };
+    let provider = OpenMlsRustCrypto::default();
+    let package = KeyPackage::builder()
+        .leaf_node_capabilities(Capabilities::new(
+            None,
+            Some(&[crate::suite_policy::mls_generation_suite()]),
+            Some(required.extension_types()),
+            Some(required.proposal_types()),
+            Some(required.credential_types()),
+        ))
+        .build(
+            crate::suite_policy::mls_generation_suite(),
+            &provider,
+            &signer,
+            CredentialWithKey {
+                credential: Credential::new(
+                    CredentialType::Other(did_webvh_points().unwrap().credential_type()),
+                    member.credential.clone(),
+                ),
+                signature_key: identity.public_key_bytes.clone().into(),
+            },
+        )
+        .unwrap();
+    crate::mimi::app_data::mimi_commit_app_data_bundle(
+        state,
+        founder,
+        vec![package.key_package().tls_serialize_detached().unwrap()],
+        Vec::new(),
+        Vec::new(),
+        &keep,
+        Vec::new(),
+    )
+    .expect("PLANT-REQUIRED-CAPS-SUFFICE: the group adds a package that advertises only what the request asks");
 }

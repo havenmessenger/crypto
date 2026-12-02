@@ -105,11 +105,18 @@ pub fn mimi_app_data_capabilities() -> Capabilities {
     Capabilities::new(
         None,
         Some(&[crate::suite_policy::mls_generation_suite()]),
-        Some(&[ExtensionType::AppDataDictionary]),
-        Some(&[ProposalType::AppDataUpdate]),
-        Some(&[CredentialType::Basic]),
+        Some(&ROOM_EXTENSIONS),
+        Some(&ROOM_PROPOSALS),
+        Some(&ROOM_CREDENTIALS),
     )
 }
+
+/// The extensions an app data room keeps its state in: the app data dictionary.
+pub(crate) const ROOM_EXTENSIONS: [ExtensionType; 1] = [ExtensionType::AppDataDictionary];
+/// The proposals an app data room changes its state with: `AppDataUpdate`.
+pub(crate) const ROOM_PROPOSALS: [ProposalType; 1] = [ProposalType::AppDataUpdate];
+/// The credential types an app data room requires every member to support: Basic.
+pub(crate) const ROOM_CREDENTIALS: [CredentialType; 1] = [CredentialType::Basic];
 
 /// What sets a member leaf apart from a Basic one in an app data room: its capabilities and its leaf extensions.
 type MemberLeafParts = (Capabilities, Extensions<LeafNode>);
@@ -326,9 +333,9 @@ pub fn mimi_create_group_app_data(
     let extensions = Extensions::from_vec(vec![
         Extension::AppDataDictionary(AppDataDictionaryExtension::new(dictionary)),
         Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
-            &[ExtensionType::AppDataDictionary],
-            &[ProposalType::AppDataUpdate],
-            &[CredentialType::Basic],
+            &ROOM_EXTENSIONS,
+            &ROOM_PROPOSALS,
+            &ROOM_CREDENTIALS,
         )),
     ])
     .map_err(|e| anyhow::anyhow!("Invalid group extensions: {:?}", e))?;
