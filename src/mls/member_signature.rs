@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use super::member_leaf::app_data::did_webvh_type;
 use super::member_leaf::NO_MEMBER_LEAF;
 use super::{IdentityBundle, MlsSigner};
-use crate::credential::{read, MemberCredential};
+use crate::credential::{read, MemberCredential as ReadCredential};
 
 /// What a member leaf may sign outside MLS: one value per MIMI signature this crate makes. No label can be named any
 /// other way:
@@ -62,6 +62,55 @@ pub(crate) fn sign_content(label: MimiSignLabel, content: &[u8]) -> anyhow::Resu
     Ok(out)
 }
 
+/// A member leaf's public values: the key a verifier reads its signatures under, and the credential a request it signs
+/// names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberCredential {
+    /// The leaf's signature public key.
+    pub signature_key: Vec<u8>,
+    /// The leaf's `did_webvh` credential, TLS-encoded as an MLS `Credential`.
+    pub credential: Vec<u8>,
+}
+
+/// The member leaf `identity` holds, as an MLS `Credential`, once its log verifies and authorizes the bundle's signature
+/// key. Refused with [`NO_MEMBER_LEAF`] for a bundle without a member leaf, and when the credential does not verify or
+/// does not authorize the key. Every function here that reads a member leaf reads it through this.
+fn verified_member_credential(identity: &IdentityBundle) -> anyhow::Result<Credential> {
+    let member = identity
+        .member
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!(NO_MEMBER_LEAF))?;
+    let credential = Credential::new(did_webvh_type()?, member.credential.clone());
+    anyhow::ensure!(
+        matches!(
+            read(&credential, &identity.public_key_bytes),
+            Some(ReadCredential::DidWebvh(_))
+        ),
+        "the member's credential does not verify or does not authorize this bundle's signature key"
+    );
+    Ok(credential)
+}
+
+fn encoded(credential: &Credential) -> anyhow::Result<Vec<u8>> {
+    credential
+        .tls_serialize_detached()
+        .map_err(|e| anyhow::anyhow!("the member's credential does not encode: {e:?}"))
+}
+
+/// The public values of the member leaf `bundle_bytes` holds, its signature key and its credential, for an object that
+/// names them and is signed after: it signs nothing and reads no private key. Refused as [`mimi_sign_as_member`]
+/// refuses.
+pub fn mimi_member_credential(bundle_bytes: Vec<u8>) -> anyhow::Result<MemberCredential> {
+    let bundle_bytes = Zeroizing::new(bundle_bytes);
+    let identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
+        .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
+    let credential = verified_member_credential(&identity)?;
+    Ok(MemberCredential {
+        signature_key: identity.public_key_bytes.clone(),
+        credential: encoded(&credential)?,
+    })
+}
+
 /// Sign `content` under `label` with the member leaf `bundle_bytes` holds. Refused with [`NO_MEMBER_LEAF`] for a bundle
 /// without a member leaf, and when the member's credential does not verify or does not authorize the bundle's signature
 /// key, so a signature is only ever made by a key the member's log authorizes.
@@ -73,18 +122,7 @@ pub fn mimi_sign_as_member(
     let bundle_bytes = Zeroizing::new(bundle_bytes);
     let mut identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
-    let member = identity
-        .member
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!(NO_MEMBER_LEAF))?;
-    let credential = Credential::new(did_webvh_type()?, member.credential.clone());
-    anyhow::ensure!(
-        matches!(
-            read(&credential, &identity.public_key_bytes),
-            Some(MemberCredential::DidWebvh(_))
-        ),
-        "the member's credential does not verify or does not authorize this bundle's signature key"
-    );
+    let credential = verified_member_credential(&identity)?;
     let signer = MlsSigner {
         key: Zeroizing::new(std::mem::take(&mut identity.private_key)),
         scheme: identity.signature_scheme,
@@ -92,13 +130,10 @@ pub fn mimi_sign_as_member(
     let signature = signer
         .sign(&sign_content(label, content)?)
         .map_err(|e| anyhow::anyhow!("the member leaf's key did not sign: {e:?}"))?;
-    let credential = credential
-        .tls_serialize_detached()
-        .map_err(|e| anyhow::anyhow!("the member's credential does not encode: {e:?}"))?;
     Ok(MemberSignature {
         signature,
         signature_key: identity.public_key_bytes.clone(),
-        credential,
+        credential: encoded(&credential)?,
     })
 }
 

@@ -142,3 +142,41 @@ fn a_bundle_without_a_member_leaf_signs_nothing() {
         .to_string();
     assert_eq!(refused, NO_MEMBER_LEAF);
 }
+
+/// What an object needs before it is signed, the leaf's key and credential, is what the signature is then made under: a
+/// request that names them and is signed afterwards verifies.
+#[test]
+fn a_members_public_values_are_the_ones_its_signature_is_made_under() {
+    let (plain, member) = member("dana");
+    let public = mimi_member_credential(member.clone()).expect("a member leaf's public values");
+    let content = b"a request naming the key and credential";
+    let signed = mimi_sign_as_member(member, MimiSignLabel::KeyMaterialRequest, content).unwrap();
+    assert_eq!(
+        (
+            public.signature_key.as_slice(),
+            public.credential.as_slice()
+        ),
+        (
+            signed.signature_key.as_slice(),
+            signed.credential.as_slice()
+        ),
+        "PLANT-MEMBER-CREDENTIAL-SAME: the public values are the signer's"
+    );
+    let as_named = MemberSignature {
+        signature: signed.signature,
+        signature_key: public.signature_key,
+        credential: public.credential,
+    };
+    assert!(verifies(
+        &as_named,
+        b"MLS 1.0 KeyMaterialRequestTBS",
+        content
+    ));
+    let refused = mimi_member_credential(plain)
+        .err()
+        .unwrap_or_else(|| {
+            panic!("PLANT-MEMBER-CREDENTIAL-PLAIN: a plain bundle gave a member's values")
+        })
+        .to_string();
+    assert_eq!(refused, NO_MEMBER_LEAF);
+}
