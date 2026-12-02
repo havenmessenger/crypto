@@ -47,6 +47,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub mod app_data;
 #[cfg(feature = "did-webvh")]
 pub(crate) mod didwebvh_rules;
+pub mod group_info;
 pub mod view;
 
 use crate::mls::pending::{open_group, staged, OpenedGroup, PendingCommit, WelcomeForm};

@@ -120,6 +120,14 @@ pub fn gate_inbound_welcome(welcome: &Welcome) -> anyhow::Result<()> {
     gate_inbound_mls_suite(welcome_suite_u16(welcome)?)
 }
 
+/// Call-site helper: gate an inbound `GroupInfo` before a public group is built from it. Reject if its suite ∉
+/// accepted, so a foreign-suite group is never validated, or tracked, with this crate's provider.
+pub fn gate_inbound_group_info(
+    group_info: &openmls::messages::group_info::VerifiableGroupInfo,
+) -> anyhow::Result<()> {
+    gate_inbound_mls_suite(u16::from(group_info.ciphersuite()))
+}
+
 /// Every algorithm a targeted message needs, taken from the group's ciphersuite (never from an
 /// inline choice): the hash behind `ciphertext_hash` and the KDF, the AEAD that protects the sender
 /// authentication data, the signature scheme, the HPKE triple, and the derived lengths `KDF.Nh`,
