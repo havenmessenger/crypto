@@ -516,3 +516,89 @@ fn the_heads_component_named_publicly_is_the_one_a_member_group_is_founded_with(
         opened.group.extensions()
     ));
 }
+
+fn keep(
+    _: u16,
+    before: Option<&[u8]>,
+    _: &[crate::mimi::app_data::Change<'_>],
+) -> anyhow::Result<Option<Vec<u8>>> {
+    Ok(before.map(<[u8]>::to_vec))
+}
+
+/// Whether `package` advertises everything `required` (a TLS-encoded `RequiredCapabilities`) names.
+fn meets(package: &[u8], required: &[u8]) -> bool {
+    let required = RequiredCapabilitiesExtension::tls_deserialize_exact(required).unwrap();
+    let package = key_package(package);
+    let capabilities = package.leaf_node().capabilities();
+    required
+        .extension_types()
+        .iter()
+        .all(|t| capabilities.extensions().contains(t))
+        && required
+            .proposal_types()
+            .iter()
+            .all(|t| capabilities.proposals().contains(t))
+        && required
+            .credential_types()
+            .iter()
+            .all(|t| capabilities.credentials().contains(t))
+}
+
+/// A KeyPackage that meets the member group's required capabilities is one the group adds; a Basic KeyPackage that
+/// does not list `did_webvh` meets neither.
+#[test]
+fn a_key_package_meeting_the_required_capabilities_is_added_to_a_members_group() {
+    let required = member_required_capabilities().unwrap();
+    let (_, founder, _, _) = member_named("ana", &SigningKey::from_bytes(&[8; 32]));
+    let state = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+    let (_, joiner, _, _) = member_named("ben", &SigningKey::from_bytes(&[9; 32]));
+    let (_, packages) = mimi_add_key_packages(joiner, 1, false, now()).unwrap();
+    assert!(
+        meets(&packages[0], &required),
+        "PLANT-REQUIRED-CAPS-MET: a member's KeyPackage meets them"
+    );
+    crate::mimi::app_data::mimi_commit_app_data_bundle(
+        state.clone(),
+        founder.clone(),
+        packages,
+        Vec::new(),
+        Vec::new(),
+        &keep,
+        Vec::new(),
+    )
+    .expect("the group adds a KeyPackage that meets its required capabilities");
+
+    let (_, _, basic) = mimi_generate_identity_app_data("cal".to_owned(), now()).unwrap();
+    let (_, basic_packages) = mimi_add_key_packages(basic, 1, false, now()).unwrap();
+    assert!(
+        !meets(&basic_packages[0], &required),
+        "PLANT-REQUIRED-CAPS-DIDWEBVH: a Basic KeyPackage without did_webvh does not meet them"
+    );
+    assert!(crate::mimi::app_data::mimi_commit_app_data_bundle(
+        state,
+        founder,
+        basic_packages,
+        Vec::new(),
+        Vec::new(),
+        &keep,
+        Vec::new(),
+    )
+    .is_err());
+}
+
+/// At the default code points the encoding is the one mimid asks KeyPackages for when it requests key material for a
+/// did_webvh room: the app data dictionary extension (0x0006), the AppDataUpdate proposal (0x0008) and the did_webvh
+/// credential type (0x0008), each a two-byte list. A change on either side shows here.
+#[test]
+fn the_required_capabilities_are_mimids_for_a_did_webvh_room() {
+    assert_eq!(
+        did_webvh_points().unwrap().credential_type(),
+        mls_didwebvh::CodePoints::DEFAULT.credential_type(),
+        "read at the default code points"
+    );
+    assert_eq!(
+        member_required_capabilities().unwrap(),
+        vec![0x02, 0x00, 0x06, 0x02, 0x00, 0x08, 0x02, 0x00, 0x08],
+        "PLANT-REQUIRED-CAPS-BYTES"
+    );
+}
