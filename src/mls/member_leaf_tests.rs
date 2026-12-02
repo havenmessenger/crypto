@@ -496,3 +496,23 @@ fn a_basic_groups_leaves_carry_no_bindings_and_no_state_is_refused() {
     assert!(leaves[0].carrier_bindings.is_empty());
     assert!(group_member_leaves(b"not a group").is_err());
 }
+
+/// The heads record's component, as `crate::mimi::heads_component` names it to readers outside this crate, is the one a
+/// member's group is founded with: listed in its app components, and the key the record is kept under.
+#[test]
+fn the_heads_component_named_publicly_is_the_one_a_member_group_is_founded_with() {
+    let device = SigningKey::from_bytes(&[12; 32]);
+    let (_, founder, _, _) = member(&device);
+    let state = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+    let heads = crate::mimi::heads_component().expect("this process reads did_webvh");
+    assert!(
+        crate::mimi::app_data::mimi_app_data_value(&state, heads)
+            .unwrap()
+            .is_some(),
+        "PLANT-HEADS-COMPONENT-PUBLIC: the founded group keeps the heads record under the id readers are given"
+    );
+    let opened = crate::mls::pending::open_group(state, founder).unwrap();
+    assert!(crate::mimi::didwebvh_rules::names_heads(
+        opened.group.extensions()
+    ));
+}

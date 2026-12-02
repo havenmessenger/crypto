@@ -47,6 +47,11 @@ use zeroize::{Zeroize, Zeroizing};
 pub mod app_data;
 #[cfg(feature = "did-webvh")]
 pub(crate) mod didwebvh_rules;
+/// The app data component the `did_webvh` heads record is kept under, under the `did_webvh` code points this process
+/// reads (`None` when it reads none). A reader that compares a component with the heads record's uses this, never a
+/// literal, so it agrees with the id this crate writes the record under.
+#[cfg(feature = "did-webvh")]
+pub use didwebvh_rules::heads_component;
 pub mod group_info;
 pub mod view;
 
