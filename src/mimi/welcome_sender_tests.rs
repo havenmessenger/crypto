@@ -59,6 +59,15 @@ fn leaf_of(state: Vec<u8>, member: &Member) -> IndexedMlsMember {
         .expect("the member has a leaf")
 }
 
+/// The leaf at `index` in the group `state` holds, read back from that group's own tree.
+fn tree_leaf_at(state: Vec<u8>, index: u32) -> IndexedMlsMember {
+    list_members_with_indices(state)
+        .expect("list members")
+        .into_iter()
+        .find(|leaf| leaf.leaf_index == index)
+        .expect("the joined tree has a leaf at the reported index")
+}
+
 /// `committer` adds `joiner`, returning the committer's state and the Welcome, which carries the tree.
 fn add(state: Vec<u8>, committer: &Member, joiner: &Member) -> (Vec<u8>, Vec<u8>) {
     let (state, welcome, _commit) = mimi_add_member_commit_appsync(
@@ -96,7 +105,7 @@ fn a_welcome_reports_the_committer_at_its_own_leaf_other_than_the_founders() {
         Member::new("carol"),
     );
     let (carol_state, sender, _) = bob_adds_carol(&alice, &bob, &carol);
-    let bob_leaf = leaf_of(carol_state, &bob);
+    let bob_leaf = leaf_of(carol_state.clone(), &bob);
 
     assert_ne!(
         bob_leaf.leaf_index, 0,
@@ -115,6 +124,11 @@ fn a_welcome_reports_the_committer_at_its_own_leaf_other_than_the_founders() {
     assert_eq!(
         sender, bob_leaf,
         "the sender reads as the roster lists the committer"
+    );
+    assert_eq!(
+        tree_leaf_at(carol_state, sender.leaf_index),
+        sender,
+        "the reported credential and key are the joined tree's own at the reported leaf"
     );
 }
 
@@ -149,6 +163,11 @@ fn a_welcome_committed_by_another_member_reports_that_member() {
     let (_alice_state, welcome_dave) = add(alice_state, &alice, &dave);
     let (dave_state, sender) = join(welcome_dave, &dave);
 
+    assert_eq!(
+        tree_leaf_at(dave_state.clone(), sender.leaf_index),
+        sender,
+        "the reported credential and key are the joined tree's own at the reported leaf"
+    );
     assert_eq!(
         sender,
         leaf_of(dave_state, &alice),
