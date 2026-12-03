@@ -5,6 +5,10 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `mimi::complete_welcome_with_sender`: `complete_welcome_with`, also returning the Welcome's sender (the member whose
+  leaf signed the GroupInfo, which committed the Add) as an `mls::groups::IndexedMlsMember`, the shape
+  `list_members_with_indices` gives each member. A caller can check who added it before it keeps the room.
+  `complete_welcome` and `complete_welcome_with` are unchanged.
 - `mls::AuthenticatedSender` carries the sender leaf's credential, `credential_type` and `credential` (its RFC 9420 type
   code and content), read from the same leaf whose key openmls verified, so a caller can resolve who the sender is
   (`credential::read_parts`) rather than only which key signed. A struct literal of it now names the two fields.

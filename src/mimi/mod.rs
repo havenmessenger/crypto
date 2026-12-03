@@ -1465,11 +1465,26 @@ pub fn complete_welcome(prepared: PreparedWelcome) -> Result<(Vec<u8>, Vec<u8>),
 }
 
 /// [`complete_welcome`], with the join's treatment of leaf lifetimes chosen by the caller.
-#[allow(clippy::too_many_lines)]
 pub fn complete_welcome_with(
-    mut prepared: PreparedWelcome,
+    prepared: PreparedWelcome,
     lifetimes: crate::mls::JoinLifetimes,
 ) -> Result<(Vec<u8>, Vec<u8>), MimiWelcomeError> {
+    complete_welcome_with_sender(prepared, lifetimes).map(|(state, retired, _)| (state, retired))
+}
+
+/// [`complete_welcome_with`], also returning the Welcome's sender: the member whose leaf signed the
+/// GroupInfo the Welcome carries, which is the member that committed the Add. It is given in the shape
+/// [`crate::mls::groups::list_members_with_indices`] gives each member, so a caller can match it against a
+/// roster or against the member it agreed may add it.
+///
+/// The sender is read from the opened Welcome, after the spend. A sender that cannot be read, or whose
+/// credential names no member, fails the join as [`MimiWelcomeError::Spent`] like any other post-open
+/// failure.
+#[allow(clippy::too_many_lines)]
+pub fn complete_welcome_with_sender(
+    mut prepared: PreparedWelcome,
+    lifetimes: crate::mls::JoinLifetimes,
+) -> Result<(Vec<u8>, Vec<u8>, crate::mls::groups::IndexedMlsMember), MimiWelcomeError> {
     // Move the ephemeral material out of the Drop type via `.take()`/`mem::take` (Rust forbids moving
     // fields out of a Drop type). The husk left behind holds only empty/None, so its Drop wipes nothing.
     // Take this first so even defensive-invalid phase-2 states preserve the already-durable
@@ -1540,7 +1555,7 @@ pub fn complete_welcome_with(
     // a debug-build panic (openmls `debug_assert!`) that becomes a plain Err in release; catch_unwind
     // stays as defense-in-depth (no longer the transaction boundary). The explicit ratchet tree makes
     // this independent of the optional Welcome ratchet-tree extension.
-    let join: anyhow::Result<MlsGroup> =
+    let join: anyhow::Result<(MlsGroup, crate::mls::groups::IndexedMlsMember)> =
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let staged = crate::mls::staged_welcome(
                 &provider,
@@ -1550,9 +1565,11 @@ pub fn complete_welcome_with(
                 lifetimes,
             )
             .map_err(|e| anyhow::anyhow!("Error processing Welcome: {:?}", e))?;
-            staged
+            let sender = welcome_sender(&staged)?;
+            let group = staged
                 .into_group(&provider)
-                .map_err(|e| anyhow::anyhow!("Error joining group: {:?}", e))
+                .map_err(|e| anyhow::anyhow!("Error joining group: {:?}", e))?;
+            Ok((group, sender))
         })) {
             Ok(result) => result,
             Err(_panic) => Err(anyhow::anyhow!("panic while opening the Welcome")),
@@ -1571,8 +1588,8 @@ pub fn complete_welcome_with(
         values.clone().into_iter().collect()
     });
 
-    let group = match join {
-        Ok(group) => group,
+    let (group, sender) = match join {
+        Ok(joined) => joined,
         Err(e) => {
             // The caller already durably persisted the fail-closed retirement in phase 1, so the
             // retirement stands regardless - there is no Unspent outcome here. Refine to the precise
@@ -1665,7 +1682,24 @@ pub fn complete_welcome_with(
         }
     };
 
-    Ok((state_bytes.to_vec(), retired_bundle))
+    Ok((state_bytes.to_vec(), retired_bundle, sender))
+}
+
+/// The member whose leaf signed the GroupInfo an opened Welcome carries.
+fn welcome_sender(staged: &StagedWelcome) -> anyhow::Result<crate::mls::groups::IndexedMlsMember> {
+    let leaf = staged
+        .welcome_sender()
+        .map_err(|e| anyhow::anyhow!("the Welcome's sender could not be read: {e:?}"))?;
+    let signature_key = leaf.signature_key().as_slice();
+    let credential_identity = crate::credential::identity_bytes(leaf.credential(), signature_key)
+        .ok_or_else(|| {
+        anyhow::anyhow!("the Welcome's sender carries a credential that names no member")
+    })?;
+    Ok(crate::mls::groups::IndexedMlsMember {
+        leaf_index: staged.welcome_sender_index().u32(),
+        credential_identity,
+        signature_key: hex::encode_upper(signature_key),
+    })
 }
 
 /// Process an AppSync-lane Welcome to join a group, in a single call.
@@ -1702,3 +1736,5 @@ pub fn mimi_process_welcome_non_atomic(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod welcome_sender_tests;
