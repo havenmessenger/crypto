@@ -151,6 +151,34 @@ pub(crate) mod app_data {
             .unwrap_or_default()
     }
 
+    /// How many of the `KeyPackage`s `bundle_bytes` holds carry a binding by the device `carrier` that verifies for the
+    /// member `scid` of `fleet`: the packages a member's device published for itself, which a provider's pool counts
+    /// for it. The base package a member's bundle was made from carries no binding, so it is never counted, and a leaf
+    /// whose binding component is malformed counts as carrying none.
+    pub fn carried_key_package_count(
+        bundle_bytes: &[u8],
+        carrier: &ed25519_dalek::VerifyingKey,
+        fleet: &[u8],
+        scid: &str,
+    ) -> anyhow::Result<usize> {
+        let identity: IdentityBundle = serde_json::from_slice(bundle_bytes)
+            .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
+        Ok(identity
+            .key_package_bundle
+            .iter()
+            .chain(&identity.key_package_bundles)
+            .filter(|bundle| {
+                let leaf = bundle.key_package().leaf_node();
+                carrier_bindings(leaf)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|binding| {
+                        binding.verifies(carrier, fleet, scid, leaf.signature_key().as_slice())
+                    })
+            })
+            .count())
+    }
+
     /// `bundle_bytes` as a member leaf's bundle: its leaves carry `credential` (a `did_webvh` credential's content) and
     /// `bindings`. Refused unless the credential's log verifies and authorizes the bundle's signature key, and at least
     /// one binding is given. The bundle's `KeyPackage`s are unchanged: a member publishes new ones with
@@ -282,9 +310,9 @@ pub fn group_member_leaves(group_state_bytes: &[u8]) -> anyhow::Result<Vec<Group
 pub(crate) use app_data::{app_data_credential, member_capabilities, member_leaf_extensions};
 #[cfg(feature = "did-webvh")]
 pub use app_data::{
-    carrier_bindings, key_package_carrier_bindings, member_required_capabilities,
-    mimi_create_member_group, mimi_create_member_group_with, set_member_leaf, COMPONENT_ID_TAKEN,
-    NO_MEMBER_LEAF,
+    carried_key_package_count, carrier_bindings, key_package_carrier_bindings,
+    member_required_capabilities, mimi_create_member_group, mimi_create_member_group_with,
+    set_member_leaf, COMPONENT_ID_TAKEN, NO_MEMBER_LEAF,
 };
 
 #[cfg(all(test, feature = "did-webvh"))]

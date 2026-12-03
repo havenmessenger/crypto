@@ -654,3 +654,82 @@ fn a_key_package_advertising_only_the_required_capabilities_is_added_to_a_member
     )
     .expect("PLANT-REQUIRED-CAPS-SUFFICE: the group adds a package that advertises only what the request asks");
 }
+
+/// A member's bundle counts the packages it published carried by its device, and never the base package it was made
+/// from, which carries no binding: with three published, it holds four and counts three.
+#[test]
+fn a_members_carried_packages_are_counted_and_its_base_package_is_not() {
+    let device = SigningKey::from_bytes(&[11; 32]);
+    let (_, member, log, _) = member(&device);
+    let scid = log.verified().scid().to_owned();
+    let carrier = device.verifying_key();
+    assert_eq!(
+        carried_key_package_count(&member, &carrier, FLEET, &scid).unwrap(),
+        0,
+        "PLANT-CARRIED-COUNT-BASE: the base package, which carries no binding, was counted"
+    );
+    let (published, added) = mimi_add_key_packages(member, 3, false, now()).unwrap();
+    assert_eq!(added.len(), 3);
+    let held: IdentityBundle = serde_json::from_slice(&published).unwrap();
+    assert_eq!(
+        usize::from(held.key_package_bundle.is_some()) + held.key_package_bundles.len(),
+        4,
+        "the bundle holds its base package beside the three it published"
+    );
+    assert_eq!(
+        carried_key_package_count(&published, &carrier, FLEET, &scid).unwrap(),
+        3
+    );
+}
+
+/// Only a binding by the carrier asked about, for this member of this fleet, counts a package.
+#[test]
+fn a_package_carried_by_another_device_or_for_another_member_or_fleet_is_not_counted() {
+    let device = SigningKey::from_bytes(&[12; 32]);
+    let (_, member, log, _) = member(&device);
+    let scid = log.verified().scid().to_owned();
+    let (published, _) = mimi_add_key_packages(member, 2, false, now()).unwrap();
+    let other = SigningKey::from_bytes(&[13; 32]).verifying_key();
+    assert_eq!(
+        carried_key_package_count(&published, &other, FLEET, &scid).unwrap(),
+        0,
+        "PLANT-CARRIED-COUNT-CARRIER: a package carried by another device was counted"
+    );
+    let carrier = device.verifying_key();
+    assert_eq!(
+        carried_key_package_count(&published, &carrier, b"another-fleet", &scid).unwrap(),
+        0
+    );
+    let (_, _, other_log, _) = member_named("dev2", &device);
+    assert_eq!(
+        carried_key_package_count(&published, &carrier, FLEET, other_log.verified().scid())
+            .unwrap(),
+        0
+    );
+    assert!(carried_key_package_count(b"not a bundle", &carrier, FLEET, &scid).is_err());
+}
+
+/// A package whose binding component does not read counts as not carried, and the bundle's other packages are still
+/// counted: one bad package makes the count low, so a top-up makes more, and never fails the count.
+#[test]
+fn a_package_whose_binding_component_does_not_read_is_not_counted_and_the_others_still_are() {
+    let device = SigningKey::from_bytes(&[14; 32]);
+    let (_, member, log, _) = member(&device);
+    let scid = log.verified().scid().to_owned();
+    let (published, _) = mimi_add_key_packages(member, 2, false, now()).unwrap();
+    // A bundle whose member names no binding builds leaves whose component is empty, which does not read as bindings.
+    let mut unbound: IdentityBundle = serde_json::from_slice(&published).unwrap();
+    unbound.member.as_mut().unwrap().bindings.clear();
+    let (mixed, added) =
+        mimi_add_key_packages(serde_json::to_vec(&unbound).unwrap(), 1, false, now()).unwrap();
+    assert_eq!(
+        carrier_bindings(key_package(&added[0]).leaf_node()),
+        None,
+        "the third package's component does not read as bindings"
+    );
+    assert_eq!(
+        carried_key_package_count(&mixed, &device.verifying_key(), FLEET, &scid).unwrap(),
+        2,
+        "PLANT-CARRIED-COUNT-MALFORMED: one package that does not read failed or changed the count of the others"
+    );
+}
