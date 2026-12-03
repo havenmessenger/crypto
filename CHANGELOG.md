@@ -9,6 +9,10 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
   leaf signed the GroupInfo, which committed the Add) as an `mls::groups::IndexedMlsMember`, the shape
   `list_members_with_indices` gives each member. A caller can check who added it before it keeps the room.
   `complete_welcome` and `complete_welcome_with` are unchanged.
+- `mimi::app_data::mimi_create_group_app_data_with_id` and, with `did-webvh`,
+  `mls::member_leaf::mimi_create_member_group_with_id`: the existing creators with the group id given as bytes, so a
+  group can be created under an id that is not UTF-8 (an MLS group id is opaque), as another provider may choose one.
+  The `String` forms are unchanged and call these.
 - `mls::AuthenticatedSender` carries the sender leaf's credential, `credential_type` and `credential` (its RFC 9420 type
   code and content), read from the same leaf whose key openmls verified, so a caller can resolve who the sender is
   (`credential::read_parts`) rather than only which key signed. A struct literal of it now names the two fields.

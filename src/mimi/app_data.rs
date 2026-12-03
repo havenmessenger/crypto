@@ -319,6 +319,16 @@ pub fn mimi_create_group_app_data(
     bundle_bytes: Vec<u8>,
     components: Vec<(u16, Vec<u8>)>,
 ) -> anyhow::Result<Vec<u8>> {
+    mimi_create_group_app_data_with_id(group_id.into_bytes(), bundle_bytes, components)
+}
+
+/// [`mimi_create_group_app_data`], with the group id given as bytes. An MLS group id is opaque (RFC 9420 §8.1), and
+/// another provider may choose one that is not UTF-8; this creates such a group as given.
+pub fn mimi_create_group_app_data_with_id(
+    group_id: Vec<u8>,
+    bundle_bytes: Vec<u8>,
+    components: Vec<(u16, Vec<u8>)>,
+) -> anyhow::Result<Vec<u8>> {
     let bundle_bytes = Zeroizing::new(bundle_bytes);
     let mut identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {:?}", e))?;
@@ -361,7 +371,7 @@ pub fn mimi_create_group_app_data(
         &provider,
         &signer,
         &config,
-        GroupId::from_slice(group_id.as_bytes()),
+        GroupId::from_slice(&group_id),
         credential_with_key,
     )
     .map_err(|e| anyhow::anyhow!("Error creating group: {:?}", e))?;

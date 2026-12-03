@@ -380,6 +380,83 @@ fn a_member_founds_a_group_that_meets_the_credentials_rules_from_its_first_epoch
     assert_eq!(plaintext, b"hello");
 }
 
+/// A member's group can be founded under an id that is not UTF-8, as another provider may choose one, and keeps that id
+/// exactly: in the founder's state, through an Add, in the joiner's state, and while the two exchange messages.
+#[test]
+fn a_members_group_founded_under_an_id_that_is_not_utf8_keeps_it_through_a_join() {
+    use crate::mimi::app_data::{mimi_commit_app_data_pending, Change};
+    use crate::mimi::{complete_welcome, prepare_welcome_retirement};
+    use crate::mls::groups::{decrypt_message, encrypt_message};
+    use crate::mls::CommitAcceptance;
+
+    let id = vec![
+        0x9f, 0xff, 0x00, 0xfe, 0x80, 0xc3, 0x28, 0x01, 0xa0, 0xa1, 0xed, 0xa0, 0x80, 0xf8, 0x88,
+        0x07,
+    ];
+    assert!(
+        std::str::from_utf8(&id).is_err(),
+        "the id must not be UTF-8"
+    );
+    let id_of = |state: &[u8], bundle: &[u8]| {
+        crate::mls::pending::open_group(state.to_vec(), bundle.to_vec())
+            .unwrap()
+            .group
+            .group_id()
+            .to_vec()
+    };
+
+    let (_, founder, _, _) = member(&SigningKey::from_bytes(&[61; 32]));
+    let (_, bob, _, _) = member_named("bob", &SigningKey::from_bytes(&[62; 32]));
+    let (bob, added) = mimi_add_key_packages(bob, 1, false, now()).unwrap();
+    let room = mimi_create_member_group_with_id(id.clone(), founder.clone(), Vec::new())
+        .expect("a member founds a group under an id that is not UTF-8");
+    assert_eq!(
+        id_of(&room, &founder),
+        id,
+        "PLANT-GROUP-ID-BYTES: the founded group has the id given"
+    );
+
+    let nothing = |_: u16, _: Option<&[u8]>, _: &[Change<'_>]| -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(None)
+    };
+    let mut pending = mimi_commit_app_data_pending(
+        room.clone(),
+        founder.clone(),
+        vec![added[0].clone()],
+        Vec::new(),
+        Vec::new(),
+        &nothing,
+        Vec::new(),
+    )
+    .unwrap();
+    let welcome = pending.welcome().unwrap().to_vec();
+    pending.bind_submission(b"submission").unwrap();
+    let acceptance = CommitAcceptance::new(
+        pending.group_id(),
+        pending.predecessor_epoch(),
+        pending.commit(),
+        b"submission",
+    );
+    let founder_state = pending
+        .confirm(&room, &acceptance)
+        .unwrap()
+        .into_bytes()
+        .to_vec();
+    let prepared =
+        prepare_welcome_retirement(welcome, bob.clone(), Vec::new(), String::new()).unwrap();
+    let (bob_state, _) = complete_welcome(prepared).expect("the added member joins");
+    assert_eq!(id_of(&founder_state, &founder), id);
+    assert_eq!(
+        id_of(&bob_state, &bob),
+        id,
+        "the joiner holds the group under the same id"
+    );
+
+    let (_, sent) = encrypt_message(founder_state, founder, b"hello".to_vec()).unwrap();
+    let (_, plaintext, _) = decrypt_message(bob_state, bob, sent).unwrap();
+    assert_eq!(plaintext, b"hello");
+}
+
 /// A group is founded for a member only from a bundle that holds a member leaf: a plain bundle is refused by name.
 #[test]
 fn a_bundle_without_a_member_leaf_founds_no_members_group() {

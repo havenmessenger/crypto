@@ -242,6 +242,16 @@ pub(crate) mod app_data {
         bundle_bytes: Vec<u8>,
         components: Vec<(u16, Vec<u8>)>,
     ) -> anyhow::Result<Vec<u8>> {
+        mimi_create_member_group_with_id(group_id.into_bytes(), bundle_bytes, components)
+    }
+
+    /// [`mimi_create_member_group_with`], with the group id given as bytes, for a group whose id another provider
+    /// chose: an MLS group id is opaque (RFC 9420 §8.1) and need not be UTF-8.
+    pub fn mimi_create_member_group_with_id(
+        group_id: Vec<u8>,
+        bundle_bytes: Vec<u8>,
+        components: Vec<(u16, Vec<u8>)>,
+    ) -> anyhow::Result<Vec<u8>> {
         let bundle_bytes = Zeroizing::new(bundle_bytes);
         let identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
             .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
@@ -265,7 +275,11 @@ pub(crate) mod app_data {
             );
             all.push((id, value));
         }
-        crate::mimi::app_data::mimi_create_group_app_data(group_id, bundle_bytes.to_vec(), all)
+        crate::mimi::app_data::mimi_create_group_app_data_with_id(
+            group_id,
+            bundle_bytes.to_vec(),
+            all,
+        )
     }
 }
 
@@ -312,7 +326,7 @@ pub(crate) use app_data::{app_data_credential, member_capabilities, member_leaf_
 pub use app_data::{
     carried_key_package_count, carrier_bindings, key_package_carrier_bindings,
     member_required_capabilities, mimi_create_member_group, mimi_create_member_group_with,
-    set_member_leaf, COMPONENT_ID_TAKEN, NO_MEMBER_LEAF,
+    mimi_create_member_group_with_id, set_member_leaf, COMPONENT_ID_TAKEN, NO_MEMBER_LEAF,
 };
 
 #[cfg(all(test, feature = "did-webvh"))]
