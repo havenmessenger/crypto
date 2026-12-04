@@ -5,6 +5,10 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `mimi::heads_update_versions`, with `did-webvh`: the entries of a `did_webvh_heads` update, each as its SCID and its
+  head's version number, refused when the update does not decode or is not sorted, as `resolve_heads` refuses it. A
+  reader that keeps no group state, such as a hub judging a Commit, can compare a Commit's record update with the newest
+  head it knows for each SCID.
 - `mimi::complete_welcome_with_sender`: `complete_welcome_with`, also returning the Welcome's sender (the member whose
   leaf signed the GroupInfo, which committed the Add) as an `mls::groups::IndexedMlsMember`, the shape
   `list_members_with_indices` gives each member. A caller can check who added it before it keeps the room.

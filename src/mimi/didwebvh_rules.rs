@@ -35,6 +35,22 @@ pub fn heads_component() -> Option<u16> {
     credential::did_webvh_points().map(|points| points.heads_component())
 }
 
+/// The entries a `did_webvh_heads` update carries, each as its SCID and its head's version number: what a reader that
+/// keeps no group state, a hub judging a Commit, reads from the Commit's AppDataUpdate to the record.
+///
+/// # Errors
+/// An update that does not decode, or whose entries are not sorted, as [`resolve_heads`] refuses one.
+pub fn heads_update_versions(update: &[u8]) -> anyhow::Result<Vec<(String, u64)>> {
+    let update = DidWebvhHeads::decode(update).map_err(|_| {
+        anyhow::anyhow!("a did_webvh_heads update does not decode, or is not sorted")
+    })?;
+    Ok(update
+        .heads()
+        .iter()
+        .map(|head| (head.scid().to_owned(), head.version_number()))
+        .collect())
+}
+
 /// The record's value after a Commit's AppDataUpdates to it, in the Commit's order, given its value before: "each entry
 /// replaces the entry with the same `scid`, or is inserted at its place in the sort order. An update that does not
 /// decode, or whose entries are not sorted, is invalid", and "an AppDataUpdate proposal for `did_webvh_heads` whose

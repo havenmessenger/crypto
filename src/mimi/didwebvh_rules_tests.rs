@@ -14,7 +14,7 @@ use tls_codec::{Deserialize as _, Serialize as _};
 
 use super::{
     check_joined, commit_on_records, component_ids, did_webvh_leaves, heads_component,
-    join_on_records, resolve_heads, APP_COMPONENTS,
+    heads_update_versions, join_on_records, resolve_heads, APP_COMPONENTS,
 };
 use crate::credential::fixtures::{appended, device, log, of};
 use crate::mimi::app_data::{mimi_commit_app_data_bundle, mimi_process_commit_app_data, Change};
@@ -794,4 +794,22 @@ fn the_crate_adds_no_did_webvh_member_to_a_group_without_app_data() {
             "PLANT-APPSYNC-SEND: {path}: {refused:?}"
         );
     }
+}
+
+#[test]
+fn an_updates_entries_read_as_each_scid_and_its_head_version() {
+    let alice = log("alice", 1, &[device(10)], &["mimi://example.com/u/alice"]);
+    let alice2 = appended(&alice, 1, &[device(10), device(11)]);
+    let bob = log("bob", 2, &[device(20)], &["mimi://example.com/u/bob"]);
+    let update = record_of(&[head(&alice2), head(&bob)]).encode().unwrap();
+    let mut read = heads_update_versions(&update).unwrap();
+    read.sort();
+    let mut expected = vec![
+        (alice2.verified().scid().to_owned(), 2),
+        (bob.verified().scid().to_owned(), 1),
+    ];
+    expected.sort();
+    // PLANT-HEADS-UPDATE-VERSION: the version read as the update's position instead of the head's version number.
+    assert_eq!(read, expected);
+    assert!(heads_update_versions(b"\x01").is_err());
 }
