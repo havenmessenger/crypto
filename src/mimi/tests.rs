@@ -802,8 +802,60 @@ fn mimi_group_without_embedded_ratchet_tree(group_id: &str, bundle_bytes: &[u8])
     .to_vec()
 }
 
-/// An AppSync Welcome still joins when its optional embedded tree is absent: the sender explicitly
-/// bundles the post-commit tree and the two-phase receiver supplies it to OpenMLS.
+/// A Welcome that carries no tree of its own, as another implementation's client may send one (this crate's MIMI
+/// commits always embed it): openmls made directly from a group created without the embedded tree, Alice adding Bob. The
+/// raw Welcome, the post-commit tree, and Alice's state after the commit.
+fn welcome_without_embedded_tree(
+    alice_state: Vec<u8>,
+    alice: Vec<u8>,
+    bob_kp: &[u8],
+) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let mut opened = open_group(alice_state, alice).expect("alice's group");
+    let key_package = validated_key_package(&opened, bob_kp).expect("bob's KeyPackage");
+    let messages = opened
+        .group
+        .commit_builder()
+        .propose_adds([key_package])
+        .load_psks(opened.provider.storage())
+        .expect("no psks")
+        .build(
+            opened.provider.rand(),
+            opened.provider.crypto(),
+            &opened.signer,
+            |_| true,
+        )
+        .expect("the Add is built")
+        .stage_commit(&opened.provider)
+        .expect("the Add is staged");
+    let (_commit, welcome, _) = messages.into_messages();
+    opened
+        .group
+        .merge_pending_commit(&opened.provider)
+        .expect("alice installs her Add");
+    let tree = opened
+        .group
+        .export_ratchet_tree()
+        .tls_serialize_detached()
+        .expect("the tree encodes");
+    let welcome = welcome
+        .expect("an Add has a Welcome")
+        .tls_serialize_detached()
+        .expect("the Welcome encodes");
+    let storage_map = {
+        let values = opened.provider.storage().values.read().unwrap();
+        values.clone().into_iter().collect()
+    };
+    let state = crate::mls::zeroizing_json(&GroupState {
+        group_id: opened.group.group_id().to_vec(),
+        storage_map,
+    })
+    .expect("serialize group state")
+    .to_vec();
+    (welcome, tree, state)
+}
+
+/// An AppSync Welcome still joins when its embedded tree is absent: the two-phase receiver supplies the tree bundled
+/// beside it to OpenMLS. Revert check: the same Welcome does not join without the bundled tree.
 #[test]
 fn appsync_welcome_bundle_supplies_missing_ratchet_tree() {
     let now = now_secs();
@@ -812,20 +864,12 @@ fn appsync_welcome_bundle_supplies_missing_ratchet_tree() {
     let (_b, bob_kp, bob) =
         mimi_generate_identity("bob@bundle-tree.test".to_string(), now).expect("bob");
     let alice_state = mimi_group_without_embedded_ratchet_tree("bundle-tree", &alice);
-    let (alice_state, welcome_payload, _commit) =
-        mimi_add_member_commit_appsync(alice_state, alice.clone(), bob_kp, vec![0x81, 0x81, 0x00])
-            .expect("add bob");
+    let (raw_welcome, ratchet_tree, alice_state) =
+        welcome_without_embedded_tree(alice_state, alice.clone(), &bob_kp);
+    assert!(!ratchet_tree.is_empty());
 
-    let (raw_welcome, ratchet_tree): (Vec<u8>, Vec<u8>) =
-        serde_json::from_slice(&welcome_payload).expect("Welcome payload is a bundle");
-    assert!(
-        !ratchet_tree.is_empty(),
-        "the AppSync Welcome bundle must carry an explicit ratchet tree"
-    );
-
-    // The same Welcome cannot join from its optional embedded extension: this group was deliberately
-    // created without one. Use a copy of Bob's bundle so this negative control cannot spend the real
-    // KeyPackage used by the succeeding crash-atomic path below.
+    // The Welcome cannot join from an embedded tree: it carries none. Use a copy of Bob's bundle so this negative
+    // control cannot spend the real KeyPackage the bundled join below uses.
     let identity: IdentityBundle = serde_json::from_slice(&bob).expect("valid bob bundle");
     let provider = OpenMlsRustCrypto::default();
     {
@@ -836,16 +880,18 @@ fn appsync_welcome_bundle_supplies_missing_ratchet_tree() {
         .expect("raw Welcome is TLS framed");
     let welcome = match message.extract() {
         MlsMessageBodyIn::Welcome(welcome) => welcome,
-        _ => panic!("bundle's first element must be a Welcome"),
+        _ => panic!("the Welcome is a Welcome"),
     };
     let join_config = MlsGroupJoinConfig::builder()
         .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
         .build();
     assert!(
         StagedWelcome::new_from_welcome(&provider, &join_config, welcome, None).is_err(),
-        "the missing embedded ratchet tree must reject an unbundled join"
+        "a Welcome with no embedded tree does not join unbundled"
     );
 
+    let welcome_payload =
+        serde_json::to_vec(&(raw_welcome, ratchet_tree)).expect("the bundle encodes");
     let prepared =
         prepare_welcome_retirement(welcome_payload, bob.clone(), Vec::new(), String::new())
             .expect("phase 1 accepts the bundled Welcome");
@@ -857,6 +903,43 @@ fn appsync_welcome_bundle_supplies_missing_ratchet_tree() {
     let (_bob_state, plaintext, _sender) =
         decrypt_message(bob_state, bob, ciphertext).expect("bob decrypts");
     assert_eq!(plaintext, message);
+}
+
+/// A MIMI commit's Welcome carries the group's tree, even from a group created without the embedded tree: a room's hub
+/// hands a joiner the Welcome alone, so a joiner can open it only if it carries the tree. Revert check: drop the
+/// builder's request for it and the Welcome does not join unbundled.
+#[test]
+fn a_mimi_commits_welcome_carries_the_tree_whatever_the_groups_configuration() {
+    let now = now_secs();
+    let (_a, _akp, alice) =
+        mimi_generate_identity("alice@embedded-tree.test".to_string(), now).expect("alice");
+    let (_b, bob_kp, bob) =
+        mimi_generate_identity("bob@embedded-tree.test".to_string(), now).expect("bob");
+    let alice_state = mimi_group_without_embedded_ratchet_tree("embedded-tree", &alice);
+    let (_alice_state, welcome_payload, _commit) =
+        mimi_add_member_commit_appsync(alice_state, alice, bob_kp, vec![0x81, 0x81, 0x00])
+            .expect("add bob");
+    let (raw_welcome, _tree): (Vec<u8>, Vec<u8>) =
+        serde_json::from_slice(&welcome_payload).expect("Welcome payload is a bundle");
+    let identity: IdentityBundle = serde_json::from_slice(&bob).expect("valid bob bundle");
+    let provider = OpenMlsRustCrypto::default();
+    {
+        let mut values = provider.storage().values.write().unwrap();
+        *values = identity.storage_map.clone().into_iter().collect();
+    }
+    let message = MlsMessageIn::tls_deserialize_exact(raw_welcome.as_slice())
+        .expect("raw Welcome is TLS framed");
+    let welcome = match message.extract() {
+        MlsMessageBodyIn::Welcome(welcome) => welcome,
+        _ => panic!("the Welcome is a Welcome"),
+    };
+    let join_config = MlsGroupJoinConfig::builder()
+        .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
+        .build();
+    assert!(
+        StagedWelcome::new_from_welcome(&provider, &join_config, welcome, None).is_ok(),
+        "a MIMI commit's Welcome joins from the tree it carries"
+    );
 }
 
 /// Wire-knob KAT: a Lane::Mimi group's real Commit is PublicMessage-framed on the wire; a
