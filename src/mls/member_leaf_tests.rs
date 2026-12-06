@@ -759,6 +759,127 @@ fn a_members_carried_packages_are_counted_and_its_base_package_is_not() {
     );
 }
 
+/// The components the leaf of `key_package` lists in its `app_components`.
+fn listed_components(package: &[u8]) -> Vec<u16> {
+    use crate::mimi::didwebvh_rules::{component_ids, APP_COMPONENTS};
+    key_package(package)
+        .leaf_node()
+        .extensions()
+        .app_data_dictionary()
+        .and_then(|dictionary| {
+            dictionary
+                .dictionary()
+                .get(&APP_COMPONENTS)
+                .and_then(component_ids)
+        })
+        .unwrap_or_default()
+}
+
+/// A member leaf lists what it supports: `app_components` itself, the `did_webvh_heads` record its credential type
+/// requires, the carrier binding, and the components its application named, with one GREASE value; so a provider holding
+/// a request that requires `did_webvh` to the heads record hands its packages out. A Basic leaf lists nothing.
+#[test]
+fn a_member_leaf_lists_the_components_it_supports() {
+    use crate::mimi::didwebvh_rules::{heads_component, APP_COMPONENTS};
+    let device = SigningKey::from_bytes(&[14; 32]);
+    let (_, member, _, _) = member(&device);
+    let member = set_member_components(member, vec![0x0022, 0x0022, 0x0024]).unwrap();
+    assert_eq!(
+        member_components(&member).unwrap(),
+        Some(vec![0x0022, 0x0024])
+    );
+    let (_, added) = mimi_add_key_packages(member, 1, false, now()).unwrap();
+    let listed = listed_components(&added[0]);
+    for id in [
+        APP_COMPONENTS,
+        heads_component().unwrap(),
+        CARRIER_BINDING_COMPONENT,
+        0x0022,
+        0x0024,
+    ] {
+        assert!(
+            listed.contains(&id),
+            "PLANT-LEAF-LISTS-NOTHING: the member leaf does not list {id:#06x}: {listed:04x?}"
+        );
+    }
+    assert_eq!(
+        listed.iter().filter(|id| *id & 0x0F0F == 0x0A0A).count(),
+        1,
+        "one GREASE value: {listed:04x?}"
+    );
+    assert!(key_package_names_heads(&added[0]));
+
+    let (_, _, basic) = mimi_generate_identity_app_data("plain".to_owned(), now()).unwrap();
+    let (_, plain) = mimi_add_key_packages(basic, 1, false, now()).unwrap();
+    assert!(listed_components(&plain[0]).is_empty());
+    assert!(!key_package_names_heads(&plain[0]));
+    assert!(set_member_components(
+        mimi_generate_identity_app_data("plain".to_owned(), now())
+            .unwrap()
+            .2,
+        vec![0x0022]
+    )
+    .is_err());
+}
+
+/// A package made before member leaves listed their components is held but not counted, so a pool holding it holds more
+/// than its owner counts and is replaced; a Welcome made from it still joins, from the key the bundle kept.
+#[test]
+fn a_package_that_lists_no_components_is_held_and_joins_but_is_not_counted() {
+    use crate::mimi::app_data::{mimi_commit_app_data_pending, Change};
+    use crate::mimi::{complete_welcome, prepare_welcome_retirement};
+    use crate::mls::CommitAcceptance;
+
+    let device = SigningKey::from_bytes(&[15; 32]);
+    let (_, member, log, _) = member(&device);
+    let scid = log.verified().scid().to_owned();
+    let carrier = device.verifying_key();
+    app_data::LEAVES_LIST_NOTHING.with(|old| old.set(true));
+    let (published, old_form) = mimi_add_key_packages(member, 2, false, now()).unwrap();
+    app_data::LEAVES_LIST_NOTHING.with(|old| old.set(false));
+    assert!(!key_package_names_heads(&old_form[0]));
+    assert_eq!(
+        carried_key_package_count(&published, &carrier, FLEET, &scid).unwrap(),
+        0,
+        "PLANT-OLD-FORM-COUNTED: a package that lists no components was counted as one a provider hands out"
+    );
+    let (published, _) = mimi_add_key_packages(published, 1, false, now()).unwrap();
+    assert_eq!(
+        carried_key_package_count(&published, &carrier, FLEET, &scid).unwrap(),
+        1
+    );
+
+    // Another member adds the old-form package, fetched before its owner replaced it: the Welcome joins.
+    let (_, founder, _, _) = member_named("founder", &SigningKey::from_bytes(&[16; 32]));
+    let room = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+    let nothing = |_: u16, _: Option<&[u8]>, _: &[Change<'_>]| -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(None)
+    };
+    let mut pending = mimi_commit_app_data_pending(
+        room.clone(),
+        founder,
+        vec![old_form[0].clone()],
+        Vec::new(),
+        Vec::new(),
+        &nothing,
+        Vec::new(),
+    )
+    .unwrap();
+    let welcome = pending.welcome().unwrap().to_vec();
+    pending.bind_submission(b"submission").unwrap();
+    let acceptance = CommitAcceptance::new(
+        pending.group_id(),
+        pending.predecessor_epoch(),
+        pending.commit(),
+        b"submission",
+    );
+    let _confirmed = pending.confirm(&room, &acceptance).unwrap();
+    let prepared =
+        prepare_welcome_retirement(welcome, published, Vec::new(), String::new()).unwrap();
+    complete_welcome(prepared)
+        .expect("a Welcome from a package made before the list was kept joins");
+}
+
 /// Only a binding by the carrier asked about, for this member of this fleet, counts a package.
 #[test]
 fn a_package_carried_by_another_device_or_for_another_member_or_fleet_is_not_counted() {

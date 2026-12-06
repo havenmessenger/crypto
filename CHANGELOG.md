@@ -5,6 +5,15 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- With `did-webvh`, a member leaf lists the components it supports in its `app_components` (mls-extensions §5):
+  `app_components`, the `did_webvh_heads` record (a client listing the `did_webvh` credential type MUST, per
+  draft-atwood-mls-didwebvh-credential), the carrier binding, the application's own components, and one GREASE value.
+  A provider holding a request that requires `did_webvh` to the heads record now hands out a member's KeyPackages.
+  `mls::member_leaf::set_member_components` and `member_components` name and read the application's components
+  (`MemberLeaf::components`, absent from a bundle made before it); `leaf_names_heads` and `key_package_names_heads`
+  tell whether a leaf lists the record. `carried_key_package_count` counts only packages that list it: a package made
+  before stays held, so a Welcome made from it still joins, but a pool holding it is replaced.
+  `mimi::didwebvh_rules::encode_component_ids` encodes an `app_components` value.
 - `mimi::heads_update_versions`, with `did-webvh`: the entries of a `did_webvh_heads` update, each as its SCID and its
   head's version number, refused when the update does not decode or is not sorted, as `resolve_heads` refuses it. A
   reader that keeps no group state, such as a hub judging a Commit, can compare a Commit's record update with the newest

@@ -365,6 +365,26 @@ pub fn heads_update<'a>(
         .map_err(|_| "the did_webvh_heads update does not encode")
 }
 
+/// An `app_components` value naming `ids`, as [`component_ids`] reads one: the IDs, two bytes each, behind an RFC 9420
+/// §2.1.2 length. A list too long for a two-byte length is refused.
+pub fn encode_component_ids(ids: &[u16]) -> anyhow::Result<Vec<u8>> {
+    let length = ids.len() * 2;
+    let mut value = Vec::with_capacity(length + 2);
+    if length < 0x40 {
+        value.push(u8::try_from(length)?);
+    } else {
+        anyhow::ensure!(
+            length < 0x4000,
+            "an app_components list this long does not encode"
+        );
+        value.extend_from_slice(&(0x4000 | u16::try_from(length)?).to_be_bytes());
+    }
+    for id in ids {
+        value.extend_from_slice(&id.to_be_bytes());
+    }
+    Ok(value)
+}
+
 /// The component IDs of an `app_components` value: `ComponentID component_ids<V>` (mls-extensions §5), a vector of
 /// two-byte IDs behind an RFC 9420 §2.1.2 length.
 pub fn component_ids(value: &[u8]) -> Option<Vec<u16>> {

@@ -21,6 +21,11 @@ pub struct MemberLeaf {
     pub credential: Vec<u8>,
     /// One binding per device that carries the leaf. A leaf names at least one.
     pub bindings: Vec<CarrierBinding>,
+    /// The app data components the member's client implements beyond this crate's own (the application's, such as a
+    /// MIMI room's participant list), which its leaves list among the components they support. Empty for a bundle
+    /// made before the list was kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<u16>,
 }
 
 /// Refuse to build a leaf for `identity` on a path that builds only Basic leaves, when the bundle holds a member leaf.
@@ -101,14 +106,98 @@ pub(crate) mod app_data {
         })
     }
 
-    /// The leaf extensions an app data room's leaf for `identity` carries: the carrier bindings, for a member leaf.
+    #[cfg(test)]
+    thread_local! {
+        /// Set by a test to build member leaves as they were built before they listed their components.
+        pub(crate) static LEAVES_LIST_NOTHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The GREASE values (RFC 9420 §13.5) a leaf's `app_components` list may carry, which every reader ignores
+    /// (mls-extensions §5.1).
+    const GREASE: [u16; 15] = [
+        0x0A0A, 0x1A1A, 0x2A2A, 0x3A3A, 0x4A4A, 0x5A5A, 0x6A6A, 0x7A7A, 0x8A8A, 0x9A9A, 0xAAAA,
+        0xBABA, 0xCACA, 0xDADA, 0xEAEA,
+    ];
+
+    /// The components a member leaf supports, as its `app_components` lists them (mls-extensions §5, a `LeafNode`'s list
+    /// being the components it supports): `app_components` itself (§4.6), the `did_webvh_heads` record, which a client
+    /// that lists the `did_webvh` credential type MUST list (draft-atwood-mls-didwebvh-credential §The Heads
+    /// Component), the carrier binding, and the components `member` names for its application; with one GREASE value.
+    fn supported_components(member: &MemberLeaf) -> anyhow::Result<Vec<u16>> {
+        use crate::mimi::didwebvh_rules::{heads_component, APP_COMPONENTS};
+        let heads = heads_component().ok_or_else(|| {
+            anyhow::anyhow!("did_webvh credentials are not read in this deployment")
+        })?;
+        let mut ids = vec![APP_COMPONENTS, heads, CARRIER_BINDING_COMPONENT];
+        ids.extend(&member.components);
+        ids.sort_unstable();
+        ids.dedup();
+        ids.push(GREASE[usize::from(rand::random::<u8>()) % GREASE.len()]);
+        Ok(ids)
+    }
+
+    /// The leaf extensions an app data room's leaf for `identity` carries, for a member leaf: the carrier bindings, and
+    /// the `app_components` list of what the leaf supports ([`supported_components`]), in its app data dictionary.
     pub fn member_leaf_extensions(member: &MemberLeaf) -> anyhow::Result<Extensions<LeafNode>> {
+        use crate::mimi::didwebvh_rules::{encode_component_ids, APP_COMPONENTS};
         let mut dictionary = AppDataDictionary::new();
         dictionary.insert(CARRIER_BINDING_COMPONENT, encode_bindings(&member.bindings));
+        #[cfg(test)]
+        let listed = !LEAVES_LIST_NOTHING.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let listed = true;
+        if listed {
+            dictionary.insert(
+                APP_COMPONENTS,
+                encode_component_ids(&supported_components(member)?)?,
+            );
+        }
         Extensions::from_vec(vec![Extension::AppDataDictionary(
             AppDataDictionaryExtension::new(dictionary),
         )])
         .map_err(|e| anyhow::anyhow!("Invalid leaf extensions: {e:?}"))
+    }
+
+    /// Whether `leaf` lists the `did_webvh_heads` record among the components it supports: what a provider answering a
+    /// request that requires the `did_webvh` credential type SHOULD hold a `KeyPackage`'s leaf to, so the requester can
+    /// add it. A leaf made before member leaves listed their components does not.
+    #[must_use]
+    pub fn leaf_names_heads(leaf: &LeafNode) -> bool {
+        use crate::mimi::didwebvh_rules::{component_ids, heads_component, APP_COMPONENTS};
+        let Some(heads) = heads_component() else {
+            return false;
+        };
+        leaf.extensions()
+            .app_data_dictionary()
+            .and_then(|dictionary| {
+                dictionary
+                    .dictionary()
+                    .get(&APP_COMPONENTS)
+                    .and_then(component_ids)
+            })
+            .is_some_and(|ids| ids.contains(&heads))
+    }
+
+    /// [`leaf_names_heads`] for the leaf of the `KeyPackage` `key_package`, read from its bytes: false when it does not
+    /// parse or verify.
+    #[must_use]
+    pub fn key_package_names_heads(key_package: &[u8]) -> bool {
+        use openmls::prelude::tls_codec::Deserialize as _;
+        use openmls_rust_crypto::OpenMlsRustCrypto;
+        if crate::mls::check_wire_size(key_package, "KeyPackage").is_err() {
+            return false;
+        }
+        KeyPackageIn::tls_deserialize_exact(key_package)
+            .ok()
+            .and_then(|package| {
+                package
+                    .validate(
+                        OpenMlsRustCrypto::default().crypto(),
+                        ProtocolVersion::Mls10,
+                    )
+                    .ok()
+            })
+            .is_some_and(|package| leaf_names_heads(package.leaf_node()))
     }
 
     /// The carrier bindings `leaf` carries: empty when it carries none, `None` when its component is malformed.
@@ -152,9 +241,12 @@ pub(crate) mod app_data {
     }
 
     /// How many of the `KeyPackage`s `bundle_bytes` holds carry a binding by the device `carrier` that verifies for the
-    /// member `scid` of `fleet`: the packages a member's device published for itself, which a provider's pool counts
-    /// for it. The base package a member's bundle was made from carries no binding, so it is never counted, and a leaf
-    /// whose binding component is malformed counts as carrying none.
+    /// member `scid` of `fleet`, and list the `did_webvh_heads` record among their components ([`leaf_names_heads`]):
+    /// the packages a member's device published for itself that a provider's pool can hand to a requester. The base
+    /// package a member's bundle was made from carries no binding, so it is never counted, and a leaf whose binding
+    /// component is malformed counts as carrying none. A package made before member leaves listed their components is
+    /// held, so a Welcome made from it still joins, but not counted: a pool that holds such packages holds more than
+    /// this counts, and its owner replaces them.
     pub fn carried_key_package_count(
         bundle_bytes: &[u8],
         carrier: &ed25519_dalek::VerifyingKey,
@@ -167,6 +259,7 @@ pub(crate) mod app_data {
             .key_package_bundle
             .iter()
             .chain(&identity.key_package_bundles)
+            .filter(|bundle| leaf_names_heads(bundle.key_package().leaf_node()))
             .filter(|bundle| {
                 let leaf = bundle.key_package().leaf_node();
                 carrier_bindings(leaf)
@@ -206,8 +299,40 @@ pub(crate) mod app_data {
         identity.member = Some(MemberLeaf {
             credential,
             bindings,
+            components: Vec::new(),
         });
         Ok(crate::mls::zeroizing_json(&identity)?.to_vec())
+    }
+
+    /// `bundle_bytes`, a member leaf's bundle, with `components` named as the app data components its application
+    /// implements beyond this crate's own ([`MemberLeaf::components`]), replacing any named before: its leaves list
+    /// them from then on. Refused for a bundle that holds no member leaf.
+    pub fn set_member_components(
+        bundle_bytes: Vec<u8>,
+        mut components: Vec<u16>,
+    ) -> anyhow::Result<Vec<u8>> {
+        let bundle_bytes = Zeroizing::new(bundle_bytes);
+        let mut identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
+            .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
+        let member = identity
+            .member
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!(NO_MEMBER_LEAF))?;
+        components.sort_unstable();
+        components.dedup();
+        member.components = components;
+        Ok(crate::mls::zeroizing_json(&identity)?.to_vec())
+    }
+
+    /// The app data components a member leaf's bundle names for its application ([`MemberLeaf::components`]); `None`
+    /// for a bundle that holds no member leaf.
+    pub fn member_components(bundle_bytes: &[u8]) -> anyhow::Result<Option<Vec<u16>>> {
+        let identity: IdentityBundle = serde_json::from_slice(bundle_bytes)
+            .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
+        Ok(identity
+            .member
+            .as_ref()
+            .map(|member| member.components.clone()))
     }
 
     /// Why a group is not created for a member: the bundle given holds no member leaf ([`set_member_leaf`]).
@@ -325,8 +450,9 @@ pub(crate) use app_data::{app_data_credential, member_capabilities, member_leaf_
 #[cfg(feature = "did-webvh")]
 pub use app_data::{
     carried_key_package_count, carrier_bindings, key_package_carrier_bindings,
-    member_required_capabilities, mimi_create_member_group, mimi_create_member_group_with,
-    mimi_create_member_group_with_id, set_member_leaf, COMPONENT_ID_TAKEN, NO_MEMBER_LEAF,
+    key_package_names_heads, leaf_names_heads, member_components, member_required_capabilities,
+    mimi_create_member_group, mimi_create_member_group_with, mimi_create_member_group_with_id,
+    set_member_components, set_member_leaf, COMPONENT_ID_TAKEN, NO_MEMBER_LEAF,
 };
 
 #[cfg(all(test, feature = "did-webvh"))]
