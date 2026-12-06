@@ -813,3 +813,6 @@ fn an_updates_entries_read_as_each_scid_and_its_head_version() {
     assert_eq!(read, expected);
     assert!(heads_update_versions(b"\x01").is_err());
 }
+
+#[path = "app_data_leaf_removal_tests.rs"]
+mod leaf_removal;

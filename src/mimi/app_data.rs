@@ -440,18 +440,88 @@ pub fn mimi_commit_app_data_bundle(
     resolve: Resolve<'_>,
     authenticated_data: Vec<u8>,
 ) -> anyhow::Result<MimiCommitBundle> {
+    let opened = open_group(group_state_bytes, bundle_bytes)?;
+    let leaves = removals
+        .iter()
+        .map(|identity| member_index(&opened, identity))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    commit_app_data_bundle(
+        opened,
+        key_packages,
+        leaves,
+        updates,
+        resolve,
+        authenticated_data,
+    )
+}
+
+/// As [`mimi_commit_app_data_bundle`], removing the exact leaves `removed_leaves` names: each a leaf index and the
+/// signature key the caller saw there, which fences the caller's reading of the tree against a changed group. Removing
+/// by leaf is how one leaf of a member that holds several is removed, since its leaves share the member's identity.
+///
+/// # Errors
+/// When a removed index holds no leaf, holds another signature key, is named twice or is the committer's own; and as
+/// [`mimi_commit_app_data_bundle`].
+pub fn mimi_commit_app_data_bundle_removing_leaves(
+    group_state_bytes: Vec<u8>,
+    bundle_bytes: Vec<u8>,
+    key_packages: Vec<Vec<u8>>,
+    removed_leaves: Vec<(u32, Vec<u8>)>,
+    updates: Vec<(u16, Vec<u8>)>,
+    resolve: Resolve<'_>,
+    authenticated_data: Vec<u8>,
+) -> anyhow::Result<MimiCommitBundle> {
+    let opened = open_group(group_state_bytes, bundle_bytes)?;
+    let own = opened.group.own_leaf_index();
+    let mut leaves: Vec<LeafNodeIndex> = Vec::with_capacity(removed_leaves.len());
+    for (leaf_index, expected_signature_key) in &removed_leaves {
+        let index = LeafNodeIndex::new(*leaf_index);
+        anyhow::ensure!(
+            index != own,
+            "MLS leaf index {leaf_index} is the committer's own"
+        );
+        anyhow::ensure!(
+            !leaves.contains(&index),
+            "MLS leaf index {leaf_index} is named twice"
+        );
+        let member = opened
+            .group
+            .members()
+            .find(|member| member.index == index)
+            .ok_or_else(|| anyhow::anyhow!("MLS leaf index {leaf_index} is not occupied"))?;
+        anyhow::ensure!(
+            member.signature_key == *expected_signature_key,
+            "MLS leaf index {leaf_index} does not carry the expected signature key"
+        );
+        leaves.push(index);
+    }
+    commit_app_data_bundle(
+        opened,
+        key_packages,
+        leaves,
+        updates,
+        resolve,
+        authenticated_data,
+    )
+}
+
+/// The commit both [`mimi_commit_app_data_bundle`] and [`mimi_commit_app_data_bundle_removing_leaves`] make, on the
+/// opened group, once the leaves it removes are known.
+fn commit_app_data_bundle(
+    mut opened: crate::mls::pending::OpenedGroup,
+    key_packages: Vec<Vec<u8>>,
+    leaves: Vec<LeafNodeIndex>,
+    updates: Vec<(u16, Vec<u8>)>,
+    resolve: Resolve<'_>,
+    authenticated_data: Vec<u8>,
+) -> anyhow::Result<MimiCommitBundle> {
     anyhow::ensure!(
         key_packages.len() <= crate::mls::groups::MAX_BULK_MEMBERS,
         "the commit adds more members than one commit may"
     );
-    let mut opened = open_group(group_state_bytes, bundle_bytes)?;
     let adds = key_packages
         .iter()
         .map(|key_package| validated_key_package(&opened, key_package))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let leaves = removals
-        .iter()
-        .map(|identity| member_index(&opened, identity))
         .collect::<anyhow::Result<Vec<_>>>()?;
     #[cfg(feature = "did-webvh")]
     let updates = with_heads_update(&opened, &adds, &leaves, updates)?;

@@ -5,6 +5,12 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `mimi::app_data::mimi_commit_app_data_bundle_removing_leaves`: `mimi_commit_app_data_bundle`, removing exact leaves,
+  each named by its leaf index and the signature key the committer saw there. A member that holds several leaves (one
+  per device) has one identity for all of them, so one of its leaves is removed this way. An index that holds no leaf,
+  holds another key, is named twice or is the committer's own is refused. With `did-webvh` the `did_webvh_heads`
+  record follows the leaves left, as it does for any removal, and the Commit is held to the same rules before it is
+  sent.
 - With `did-webvh`, a member leaf lists the components it supports in its `app_components` (mls-extensions §5):
   `app_components`, the `did_webvh_heads` record (a client listing the `did_webvh` credential type MUST, per
   draft-atwood-mls-didwebvh-credential), the carrier binding, the application's own components, and one GREASE value.
