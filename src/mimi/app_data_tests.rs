@@ -1006,3 +1006,57 @@ fn a_commit_renaming_its_committers_leaf_is_refused() {
     mimi_process_commit_app_data(alice_state, alice, kept, &append)
         .expect("Bob's renewal under his own name is taken");
 }
+
+/// `state` as a member keeps it whose stored group configuration asks for no GroupInfo on its commits.
+fn stored_without_group_info(state: Vec<u8>, bundle: Vec<u8>) -> Vec<u8> {
+    let opened = open_group(state, bundle).unwrap();
+    let mut configuration = serde_json::to_value(opened.group.configuration()).unwrap();
+    configuration["use_ratchet_tree_extension"] = serde_json::Value::Bool(false);
+    let configuration: MlsGroupJoinConfig = serde_json::from_value(configuration).unwrap();
+    let mut group = opened.group;
+    group
+        .set_configuration(opened.provider.storage(), &configuration)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(group.configuration()).unwrap()["use_ratchet_tree_extension"],
+        serde_json::Value::Bool(false)
+    );
+    let storage_map = opened
+        .provider
+        .storage()
+        .values
+        .read()
+        .unwrap()
+        .clone()
+        .into_iter()
+        .collect();
+    crate::mls::zeroizing_json(&GroupState {
+        group_id: group.group_id().to_vec(),
+        storage_map,
+    })
+    .unwrap()
+    .to_vec()
+}
+
+/// A member that joined from a Welcome, its group stored with a configuration that asks for no GroupInfo (as a group
+/// joined under such a configuration keeps it), makes an app-data list change: the commit carries a GroupInfo with the
+/// group's tree, which a party that is not a member reads as a valid group, as it would the creator's. A room's hub
+/// takes a member's Commit only with one. Revert check: drop the builder's request for it and the change is not made.
+#[test]
+fn a_joined_members_commit_carries_a_group_info_whatever_its_stored_configuration() {
+    let (_, _, bob_state, _, bob) = room_with_bob_and_his_bundle();
+    let stored = stored_without_group_info(bob_state, bob.clone());
+    let bundle = mimi_commit_app_data_bundle(
+        stored,
+        bob,
+        Vec::new(),
+        Vec::new(),
+        vec![(LIST, b"carol".to_vec())],
+        &append,
+        Vec::new(),
+    )
+    .expect("a joined member's list change is made with its GroupInfo");
+    assert!(!bundle.group_info.is_empty());
+    crate::mimi::group_info::inspect_group_info(&bundle.group_info, &bundle.ratchet_tree)
+        .expect("the GroupInfo and the tree make a valid group, signed by the committer's leaf");
+}

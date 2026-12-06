@@ -539,7 +539,9 @@ fn commit_app_data_bundle(
         .propose_adds(adds)
         .propose_removals(leaves)
         .load_psks(opened.provider.storage())
-        .map_err(|e| anyhow::anyhow!("Error loading psks: {:?}", e))?;
+        .map_err(|e| anyhow::anyhow!("Error loading psks: {:?}", e))?
+        // A GroupInfo with the tree, whatever the group's stored configuration says (see MIMI_COMMIT_GROUP_INFO).
+        .use_ratchet_tree_extension(super::MIMI_COMMIT_GROUP_INFO);
     // Every AppDataUpdate the commit covers: those other members proposed (a leave), included by reference, then this
     // commit's own, sorted by component and otherwise in the commit's order, the order receivers resolve them in.
     let operations: Vec<(u16, AppDataUpdateOperation)> = stage
