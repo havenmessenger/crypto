@@ -1060,3 +1060,63 @@ fn a_joined_members_commit_carries_a_group_info_whatever_its_stored_configuratio
     crate::mimi::group_info::inspect_group_info(&bundle.group_info, &bundle.ratchet_tree)
         .expect("the GroupInfo and the tree make a valid group, signed by the committer's leaf");
 }
+
+/// A self-update renews the committer's own leaf and nothing else, and carries what the room's hub takes beside it: the
+/// `GroupInfo` after it and the ratchet tree after it, that member's tree once it installs the commit, and no Welcome.
+/// Another member applies it and both are at the epoch after it.
+#[test]
+fn a_self_update_renews_the_committers_leaf_and_carries_what_the_hub_takes() {
+    use openmls::messages::group_info::VerifiableGroupInfo;
+    use openmls::prelude::MlsGroup;
+    let (alice_state, alice, bob_state, _, bob) = room_with_bob_and_his_bundle();
+    let leaf_key = |state: &[u8], bundle: &[u8]| {
+        crate::mls::pending::open_group(state.to_vec(), bundle.to_vec())
+            .unwrap()
+            .group
+            .own_leaf_node()
+            .unwrap()
+            .encryption_key()
+            .clone()
+    };
+    let epoch_of = |state: &[u8], bundle: &[u8]| {
+        let opened = crate::mls::pending::open_group(state.to_vec(), bundle.to_vec()).unwrap();
+        let group: &MlsGroup = &opened.group;
+        group.epoch().as_u64()
+    };
+    let before = leaf_key(&alice_state, &alice);
+    let epoch = epoch_of(&alice_state, &alice);
+
+    let renewal = mimi_self_update_bundle(alice_state.clone(), alice.clone()).unwrap();
+    assert!(renewal.welcome.is_none(), "a self-update adds no one");
+    VerifiableGroupInfo::tls_deserialize_exact(renewal.group_info.as_slice())
+        .expect("the GroupInfo after the commit");
+    let commit = renewal.pending.commit().to_vec();
+    let tree = renewal.ratchet_tree.clone();
+    let alice_after = confirm(renewal.pending, &alice_state);
+    assert_ne!(
+        leaf_key(&alice_after, &alice),
+        before,
+        "PLANT-SELF-UPDATE-RENEWS: the committer's leaf kept its old key"
+    );
+    let alice_tree = crate::mls::pending::open_group(alice_after.clone(), alice.clone())
+        .unwrap()
+        .group
+        .export_ratchet_tree()
+        .tls_serialize_detached()
+        .unwrap();
+    assert_eq!(
+        tree, alice_tree,
+        "the tree after the commit, as the committer installs it"
+    );
+
+    let (bob_after, sender) = mimi_process_commit_app_data(bob_state, bob.clone(), commit, &append)
+        .expect("Bob applies Alice's self-update");
+    assert_eq!(sender.leaf_index, 0, "Alice sent it");
+    assert_eq!(epoch_of(&alice_after, &alice), epoch + 1);
+    assert_eq!(epoch_of(&bob_after, &bob), epoch + 1);
+    assert_eq!(
+        list(&bob_after),
+        list(&alice_after),
+        "it changes no component"
+    );
+}

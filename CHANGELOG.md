@@ -5,6 +5,10 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `mimi::app_data::mimi_self_update_bundle`: a commit that renews the committer's own leaf in a MIMI room and changes
+  nothing else, as a `MimiCommitBundle` with the `GroupInfo` and ratchet tree after it, so a room's hub that takes a
+  Commit only as a `HandshakeBundle` (protocol-07 §5.3) takes it and keeps tracking the room's tree. It covers no
+  proposal, so it carries the `UpdatePath` that renews the leaf (RFC 9420 §12.4), and no Welcome.
 - A room founded by `mimi::app_data::mimi_create_group_app_data` (and its `_with_id` form, and with `did-webvh` the
   member creators) names in its `app_components` every component it holds, other than `app_components` and
   `safe_aad`, together with every one a given `app_components` list names (mls-extensions §5: a GroupContext holding

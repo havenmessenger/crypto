@@ -516,8 +516,38 @@ pub fn mimi_commit_app_data_bundle_removing_leaves(
     )
 }
 
-/// The commit both [`mimi_commit_app_data_bundle`] and [`mimi_commit_app_data_bundle_removing_leaves`] make, on the
-/// opened group, once the leaves it removes are known.
+/// A commit that renews the committer's own leaf in the MIMI room `group_state_bytes` holds, and changes nothing else,
+/// with the `GroupInfo` and ratchet tree after it that the room's hub takes beside it (draft-ietf-mimi-protocol §5.3
+/// `HandshakeBundle`): what a member sends to put fresh key material in its leaf, as any other commit to the room, so a
+/// hub that tracks the room's tree follows it. It covers no proposal, so it carries an `UpdatePath` (RFC 9420 §12.4:
+/// the path is required unless a Commit covers at least one proposal), which is what renews the leaf. It carries no
+/// Welcome. Install it only once the room's hub accepted it.
+///
+/// # Errors
+/// As [`mimi_commit_app_data_bundle`].
+pub fn mimi_self_update_bundle(
+    group_state_bytes: Vec<u8>,
+    bundle_bytes: Vec<u8>,
+) -> anyhow::Result<MimiCommitBundle> {
+    let opened = open_group(group_state_bytes, bundle_bytes)?;
+    let nothing = |component: u16,
+                   _: Option<&[u8]>,
+                   _: &[Change<'_>]|
+     -> anyhow::Result<Option<Vec<u8>>> {
+        anyhow::bail!("a self-update changes no component, and component {component} was changed")
+    };
+    commit_app_data_bundle(
+        opened,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        &nothing,
+        Vec::new(),
+    )
+}
+
+/// The commit [`mimi_commit_app_data_bundle`], [`mimi_commit_app_data_bundle_removing_leaves`] and
+/// [`mimi_self_update_bundle`] make, on the opened group, once the leaves it removes are known.
 fn commit_app_data_bundle(
     mut opened: crate::mls::pending::OpenedGroup,
     key_packages: Vec<Vec<u8>>,
