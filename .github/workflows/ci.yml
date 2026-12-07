@@ -125,6 +125,11 @@ jobs:
         run: |
           python3 scripts/check_toolchain_stable.py --self-test
           python3 scripts/check_toolchain_stable.py
+      - name: serde_json built without raw_value
+        # The premise of the RUSTSEC-2026-0649 and -0650 ignores: every RawValue path needs the raw_value feature.
+        run: |
+          python3 scripts/check_serde_json_raw_value.py --self-test
+          python3 scripts/check_serde_json_raw_value.py
       - name: ignore conditions
         run: |
           python3 scripts/check_advisory_conditions.py --self-test
