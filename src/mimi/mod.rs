@@ -1552,6 +1552,8 @@ pub fn complete_welcome_with_sender(
         .use_ratchet_tree_extension(true)
         .build();
 
+    // The tree bundled beside the Welcome, as sent: the group must be joined with exactly this tree (below).
+    let bundled_tree = ratchet_tree_bytes.clone();
     let ratchet_tree = match ratchet_tree_bytes {
         Some(ratchet_tree_bytes) => {
             match RatchetTreeIn::tls_deserialize_exact(ratchet_tree_bytes.as_slice()) {
@@ -1587,6 +1589,20 @@ pub fn complete_welcome_with_sender(
             let group = staged
                 .into_group(&provider)
                 .map_err(|e| anyhow::anyhow!("Error joining group: {:?}", e))?;
+            // A tree bundled beside the Welcome is joined only as the group's own. OpenMLS uses it when the
+            // Welcome's GroupInfo carries no tree, and checks it against the GroupInfo's signed tree hash; when
+            // the GroupInfo carries its own, OpenMLS uses that one and would set the bundled one aside unread.
+            // Either way the tree the group was joined with must be the bundled one, or the join is refused.
+            if let Some(bundled) = &bundled_tree {
+                let joined = group
+                    .export_ratchet_tree()
+                    .tls_serialize_detached()
+                    .map_err(|e| anyhow::anyhow!("the joined tree does not encode: {e:?}"))?;
+                anyhow::ensure!(
+                    &joined == bundled,
+                    "the ratchet tree bundled beside the Welcome is not the tree its GroupInfo carries"
+                );
+            }
             Ok((group, sender))
         })) {
             Ok(result) => result,

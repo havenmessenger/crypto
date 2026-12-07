@@ -958,6 +958,64 @@ fn a_bundled_tree_that_is_not_the_groups_own_is_refused() {
     );
 }
 
+/// Whether `bob` joins through the entry point a lane client uses, from the Welcome bundled with `tree`.
+fn joins_pinned(raw_welcome: &[u8], tree: &[u8], bob: &[u8]) -> bool {
+    let payload =
+        serde_json::to_vec(&(raw_welcome.to_vec(), tree.to_vec())).expect("the bundle encodes");
+    match prepare_welcome_pinned(payload, bob.to_vec(), ExternalSendersPin::Unchecked) {
+        Ok(prepared) => complete_welcome(prepared).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// When the Welcome's GroupInfo carries its own tree, a tree bundled beside it must be that tree: the same tree joins,
+/// another group's is refused rather than set aside unread. Through the lane client's entry point, a Welcome with no
+/// tree of its own joins only with its group's tree. Revert check: drop the comparison of the joined tree with the
+/// bundled one, and the Welcome carrying its tree joins beside another group's.
+#[test]
+fn a_bundled_tree_beside_a_welcome_that_carries_its_own_must_be_that_tree() {
+    let now = now_secs();
+    let (_a, _akp, alice) =
+        mimi_generate_identity("alice@both-trees.test".to_string(), now).expect("alice");
+    let (_b, bob_kp, bob) =
+        mimi_generate_identity("bob@both-trees.test".to_string(), now).expect("bob");
+    let alice_state = mimi_group_without_embedded_ratchet_tree("both-trees", &alice);
+    let (_alice_state, welcome_payload, _commit) =
+        mimi_add_member_commit_appsync(alice_state, alice, bob_kp, vec![0x81, 0x81, 0x00])
+            .expect("add bob");
+    let (raw_welcome, tree): (Vec<u8>, Vec<u8>) =
+        serde_json::from_slice(&welcome_payload).expect("Welcome payload is a bundle");
+
+    let (_c, _ckp, carol) =
+        mimi_generate_identity("carol@both-trees.test".to_string(), now).expect("carol");
+    let (_d, dave_kp, _dave) =
+        mimi_generate_identity("dave@both-trees.test".to_string(), now).expect("dave");
+    let carol_state = mimi_group_without_embedded_ratchet_tree("other-trees", &carol);
+    let (_, other_tree, _) = welcome_without_embedded_tree(carol_state, carol, &dave_kp);
+
+    assert!(
+        !joins_pinned(&raw_welcome, &other_tree, &bob),
+        "PLANT-TREE-BOTH: a mismatching bundled tree was set aside and the Welcome joined"
+    );
+    assert!(
+        joins_pinned(&raw_welcome, &tree, &bob),
+        "the GroupInfo's own tree, bundled, joins"
+    );
+
+    // A Welcome with no tree of its own, through the same entry point.
+    let (_e, _ekp, erin) =
+        mimi_generate_identity("erin@both-trees.test".to_string(), now).expect("erin");
+    let (_f, frank_kp, frank) =
+        mimi_generate_identity("frank@both-trees.test".to_string(), now).expect("frank");
+    let erin_state = mimi_group_without_embedded_ratchet_tree("bare-trees", &erin);
+    let (bare_welcome, bare_tree, _) = welcome_without_embedded_tree(erin_state, erin, &frank_kp);
+    assert!(
+        !joins_pinned(&bare_welcome, &other_tree, &frank),
+        "PLANT-TREE-BOUND: Frank joined another group's tree"
+    );
+    assert!(joins_pinned(&bare_welcome, &bare_tree, &frank));
+}
+
 /// A MIMI commit's Welcome carries the group's tree, even from a group created without the embedded tree: a room's hub
 /// hands a joiner the Welcome alone, so a joiner can open it only if it carries the tree. Revert check: drop the
 /// builder's request for it and the Welcome does not join unbundled.
