@@ -15,14 +15,15 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
   repeated id.
 - A Basic leaf made for an app data room (its identity, regenerated and added KeyPackages, and the leaf it founds a
   room with) lists the components it supports in its `app_components`: those of a MIMI room
-  (`mimi::app_components::MIMI_ROOM_COMPONENTS`: `app_components`, the participant list, operational policy, roles
-  list and base room policy) and one GREASE value. A member leaf lists them too, beside what it listed before. A leaf
+  (`mimi::app_components::MIMI_ROOM_COMPONENTS`: `app_components`, the participant list, room metadata, operational
+  policy, roles list and base room policy) and one GREASE value. A member leaf lists them too, beside what it listed before. A leaf
   made before lists nothing until its owner makes a new KeyPackage.
 - `mimi::app_components`, with `mimi-app-data`: the `app_components` codec (`encode_component_ids`,
   `component_ids`), `room_components`, `leaf_components` and `basic_leaf_extensions`.
 - A ratchet tree bundled beside a Welcome is joined only as the group's own: the tree the group was joined with must be
-  the bundled one, byte for byte, or the join is refused. When the Welcome's GroupInfo carries its own tree, a bundled
-  tree that differs is refused, never set aside.
+  the bundled one, compared as trees (the bundled one's leaves verified, as any received tree is), or the join is
+  refused. When the Welcome's GroupInfo carries its own tree, a bundled tree that differs is refused, never set aside.
+  A tree ending in blank nodes is malformed (RFC 9420 §12.4.3.3) and refused either way.
 
 - `mimi::app_data::mimi_commit_app_data_bundle_removing_leaves`: `mimi_commit_app_data_bundle`, removing exact leaves,
   each named by its leaf index and the signature key the committer saw there. A member that holds several leaves (one

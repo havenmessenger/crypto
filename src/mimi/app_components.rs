@@ -17,9 +17,10 @@ pub const APP_COMPONENTS: u16 = 0x0001;
 pub const SAFE_AAD: u16 = 0x0002;
 
 /// The components a leaf made for a MIMI room supports beside any its application names: `app_components` itself, the
-/// participant list (0x0022), the operational policy (0x0024), the roles list (0x0025) and the base room policy
-/// (0x0027), the state a MIMI hub founds a room with (draft-ietf-mimi-room-policy).
-pub const MIMI_ROOM_COMPONENTS: [u16; 5] = [APP_COMPONENTS, 0x0022, 0x0024, 0x0025, 0x0027];
+/// participant list (0x0022), the room metadata (0x0023, draft-ietf-mimi-protocol §10), the operational policy
+/// (0x0024), the roles list (0x0025) and the base room policy (0x0027): the state a MIMI hub founds a room with
+/// (draft-ietf-mimi-room-policy) and the metadata a room may carry.
+pub const MIMI_ROOM_COMPONENTS: [u16; 6] = [APP_COMPONENTS, 0x0022, 0x0023, 0x0024, 0x0025, 0x0027];
 
 /// The GREASE values (RFC 9420 §13.5) a leaf's `app_components` list may carry, which every reader ignores
 /// (mls-extensions §5.1).

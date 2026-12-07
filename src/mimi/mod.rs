@@ -1555,8 +1555,6 @@ pub fn complete_welcome_with_sender(
         .use_ratchet_tree_extension(true)
         .build();
 
-    // The tree bundled beside the Welcome, as sent: the group must be joined with exactly this tree (below).
-    let bundled_tree = ratchet_tree_bytes.clone();
     let ratchet_tree = match ratchet_tree_bytes {
         Some(ratchet_tree_bytes) => {
             match RatchetTreeIn::tls_deserialize_exact(ratchet_tree_bytes.as_slice()) {
@@ -1571,6 +1569,8 @@ pub fn complete_welcome_with_sender(
         }
         None => None,
     };
+    // The tree bundled beside the Welcome, as decoded: the group must be joined with this tree (below).
+    let bundled_tree = ratchet_tree.clone();
 
     // THE SPEND, on the ephemeral provider. OpenMLS deletes the (non-last-resort) KeyPackage at the
     // very start of new_from_welcome, before it finishes decrypting/validating - so BOTH new_from_welcome
@@ -1595,14 +1595,19 @@ pub fn complete_welcome_with_sender(
             // A tree bundled beside the Welcome is joined only as the group's own. OpenMLS uses it when the
             // Welcome's GroupInfo carries no tree, and checks it against the GroupInfo's signed tree hash; when
             // the GroupInfo carries its own, OpenMLS uses that one and would set the bundled one aside unread.
-            // Either way the tree the group was joined with must be the bundled one, or the join is refused.
-            if let Some(bundled) = &bundled_tree {
-                let joined = group
-                    .export_ratchet_tree()
-                    .tls_serialize_detached()
-                    .map_err(|e| anyhow::anyhow!("the joined tree does not encode: {e:?}"))?;
+            // Either way the tree the group was joined with must be the bundled one, compared as trees: the
+            // bundled one's leaves verified and its trailing blank nodes dropped, as OpenMLS reads any tree, so
+            // a valid encoding that differs only in those is the same tree. Any other difference refuses the join.
+            if let Some(bundled) = bundled_tree {
+                let bundled = bundled
+                    .into_verified(group.ciphersuite(), provider.crypto(), group.group_id())
+                    .map_err(|e| {
+                        anyhow::anyhow!(
+                            "the ratchet tree bundled beside the Welcome does not verify: {e:?}"
+                        )
+                    })?;
                 anyhow::ensure!(
-                    &joined == bundled,
+                    group.export_ratchet_tree() == bundled,
                     "the ratchet tree bundled beside the Welcome is not the tree its GroupInfo carries"
                 );
             }

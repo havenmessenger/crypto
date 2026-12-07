@@ -176,6 +176,7 @@ fn a_leaf_lists_the_mimi_room_components_and_one_grease_value() {
         [
             APP_COMPONENTS,
             LIST,
+            0x0023,
             OPERATIONAL,
             ROLES,
             BASE_POLICY,

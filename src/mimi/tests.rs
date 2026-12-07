@@ -915,9 +915,49 @@ fn joins_with(raw_welcome: &[u8], tree: &[u8], bob: &[u8]) -> bool {
     }
 }
 
+/// `tree` (`optional<Node> ratchet_tree<V>`) with `blanks` blank nodes after its last. RFC 9420 §12.4.3.3: "the sender
+/// MUST NOT include blank nodes after the last non-blank node. The receiver MUST check that the last node in
+/// ratchet_tree is non-blank", so this is a malformed tree, not another encoding of the same one.
+fn padded(tree: &[u8], blanks: usize) -> Vec<u8> {
+    let (length, body) = match tree[0] >> 6 {
+        0 => (usize::from(tree[0]), &tree[1..]),
+        1 => (
+            usize::from(u16::from_be_bytes([tree[0] & 0x3f, tree[1]])),
+            &tree[2..],
+        ),
+        _ => (
+            usize::try_from(u32::from_be_bytes([
+                tree[0] & 0x3f,
+                tree[1],
+                tree[2],
+                tree[3],
+            ]))
+            .unwrap(),
+            &tree[4..],
+        ),
+    };
+    assert_eq!(body.len(), length, "the tree is one vector");
+    let length = length + blanks;
+    let mut out = if length < 0x40 {
+        vec![u8::try_from(length).unwrap()]
+    } else if length < 0x4000 {
+        (0x4000 | u16::try_from(length).unwrap())
+            .to_be_bytes()
+            .to_vec()
+    } else {
+        (0x8000_0000 | u32::try_from(length).unwrap())
+            .to_be_bytes()
+            .to_vec()
+    };
+    out.extend_from_slice(body);
+    out.extend(std::iter::repeat_n(0u8, blanks));
+    out
+}
+
 /// A tree bundled beside a Welcome joins only when it is the group's own: the Welcome's GroupInfo is signed over a
 /// GroupContext naming its tree's hash, so another group's tree, or this group's with one byte altered, is refused and
-/// Bob is seated in no tree at all. The group's own tree joins. Revert check: join on a bundled tree without checking it
+/// Bob is seated in no tree at all, and so is this group's tree with trailing blank nodes, which RFC 9420 makes
+/// malformed. The group's own tree joins. Revert check: join on a bundled tree without checking it
 /// against the GroupInfo, and Bob joins another group's tree.
 #[test]
 fn a_bundled_tree_that_is_not_the_groups_own_is_refused() {
@@ -951,6 +991,9 @@ fn a_bundled_tree_that_is_not_the_groups_own_is_refused() {
         "PLANT-TREE-BOUND: Bob joined an altered tree"
     );
 
+    // This group's tree with trailing blank nodes is malformed (RFC 9420 §12.4.3.3).
+    assert!(!joins_with(&raw_welcome, &padded(&tree, 2), &bob));
+
     // The group's own tree joins.
     assert!(
         joins_with(&raw_welcome, &tree, &bob),
@@ -969,7 +1012,8 @@ fn joins_pinned(raw_welcome: &[u8], tree: &[u8], bob: &[u8]) -> bool {
 }
 
 /// When the Welcome's GroupInfo carries its own tree, a tree bundled beside it must be that tree: the same tree joins,
-/// another group's is refused rather than set aside unread. Through the lane client's entry point, a Welcome with no
+/// and another group's is refused rather than set aside unread, as is the same tree with trailing blank nodes, which
+/// RFC 9420 makes malformed. Through the lane client's entry point, a Welcome with no
 /// tree of its own joins only with its group's tree. Revert check: drop the comparison of the joined tree with the
 /// bundled one, and the Welcome carrying its tree joins beside another group's.
 #[test]
@@ -996,6 +1040,10 @@ fn a_bundled_tree_beside_a_welcome_that_carries_its_own_must_be_that_tree() {
     assert!(
         !joins_pinned(&raw_welcome, &other_tree, &bob),
         "PLANT-TREE-BOTH: a mismatching bundled tree was set aside and the Welcome joined"
+    );
+    assert!(
+        !joins_pinned(&raw_welcome, &padded(&tree, 2), &bob),
+        "the GroupInfo's own tree with trailing blank nodes is malformed (RFC 9420 §12.4.3.3)"
     );
     assert!(
         joins_pinned(&raw_welcome, &tree, &bob),
