@@ -85,16 +85,17 @@ pub fn build_identity_from_keypair(
     } else {
         crate::mls::capabilities::plain_leaf_capabilities()
     };
-    build_identity_with_capabilities(user_id, now_secs, priv_bytes, pub_bytes, capabilities)
+    build_identity_with_capabilities(user_id, now_secs, priv_bytes, pub_bytes, capabilities, None)
 }
 
-/// [`build_identity_from_keypair`] with the leaf's capabilities given.
+/// [`build_identity_from_keypair`] with the leaf's capabilities given, and its leaf extensions when `leaf_extensions`.
 pub(crate) fn build_identity_with_capabilities(
     user_id: String,
     now_secs: i64,
     priv_bytes: Vec<u8>,
     pub_bytes: Vec<u8>,
     capabilities: Capabilities,
+    leaf_extensions: Option<Extensions<LeafNode>>,
 ) -> anyhow::Result<(String, Vec<u8>, Vec<u8>)> {
     let provider = OpenMlsRustCrypto::default();
 
@@ -124,7 +125,12 @@ pub(crate) fn build_identity_with_capabilities(
     let kp_builder = KeyPackage::builder()
         .key_package_extensions(Extensions::empty())
         .key_package_lifetime(lifetime);
-    let key_package_bundle = kp_builder.leaf_node_capabilities(capabilities).build(
+    let kp_builder = kp_builder.leaf_node_capabilities(capabilities);
+    let kp_builder = match leaf_extensions {
+        Some(extensions) => kp_builder.leaf_node_extensions(extensions),
+        None => kp_builder,
+    };
+    let key_package_bundle = kp_builder.build(
         crate::suite_policy::mls_generation_suite(),
         &provider,
         &signer,

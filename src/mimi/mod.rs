@@ -44,6 +44,8 @@ use tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(feature = "mimi-app-data")]
+pub mod app_components;
+#[cfg(feature = "mimi-app-data")]
 pub mod app_data;
 #[cfg(feature = "did-webvh")]
 pub(crate) mod didwebvh_rules;
@@ -112,6 +114,7 @@ pub fn mimi_regenerate_key_package(
         bundle_bytes,
         now_secs,
         Some(mimi_appsync_capabilities()),
+        None,
     )
 }
 

@@ -71,17 +71,29 @@ fn member_named(label: &str, device: &SigningKey) -> (Vec<u8>, Vec<u8>, DidLog, 
     (bundle, member, log, binding)
 }
 
-/// A bundle without a member leaf writes no member, and its KeyPackages carry no leaf extension and advertise what
-/// they always have.
+/// A bundle without a member leaf writes no member, and its KeyPackages advertise what they always have and carry no
+/// member's extension: their app data dictionary holds the `app_components` list alone, no carrier binding.
 #[test]
-fn a_basic_bundle_builds_what_it_always_built() {
+fn a_basic_bundle_builds_a_basic_leaf() {
     let (_, _, bundle) = mimi_generate_identity_app_data("dev1".to_owned(), now()).unwrap();
     assert!(!String::from_utf8_lossy(&bundle).contains("\"member\""));
     let (_, added) = mimi_add_key_packages(bundle, 1, false, now()).unwrap();
     let leaf = key_package(&added[0]).leaf_node().clone();
-    assert!(
-        leaf.extensions().app_data_dictionary().is_none(),
-        "PLANT-MEMBER-LEAF-BASIC: a Basic leaf carries an app data dictionary"
+    let held: Vec<u16> = leaf
+        .extensions()
+        .app_data_dictionary()
+        .map(|dictionary| {
+            dictionary
+                .dictionary()
+                .entries()
+                .map(|entry| entry.id())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        held,
+        [crate::mimi::app_components::APP_COMPONENTS],
+        "PLANT-MEMBER-LEAF-BASIC: a Basic leaf carries more than its app_components list"
     );
     assert_eq!(leaf.capabilities(), &mimi_app_data_capabilities());
     assert_eq!(leaf.credential().credential_type(), CredentialType::Basic);
@@ -506,18 +518,14 @@ fn a_member_founds_a_group_with_the_components_given_beside_its_own() {
     assert!(record.get(founder_log.verified().scid()).is_some());
 }
 
-/// A component given with the id of `app_components`, of the heads record, or of one given before it founds no group:
-/// each is refused by name, so the member's own founding components are never replaced.
+/// A component given with the id of the heads record, or of one given before it, founds no group: each is refused by
+/// name, so the member's own founding component is never replaced.
 #[test]
 fn a_component_given_with_a_taken_id_founds_no_group() {
     let device = SigningKey::from_bytes(&[12; 32]);
     let (_, founder, _, _) = member(&device);
     let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
     let cases = [
-        (
-            "app_components",
-            vec![(crate::mimi::didwebvh_rules::APP_COMPONENTS, vec![2, 0, 1])],
-        ),
         ("the heads record", vec![(heads, b"not a record".to_vec())]),
         (
             "a repeated id",
@@ -533,6 +541,55 @@ fn a_component_given_with_a_taken_id_founds_no_group() {
             .to_string();
         assert_eq!(refused, COMPONENT_ID_TAKEN, "{case}");
     }
+}
+
+/// The `app_components` list a room's hub hands its creator founds a member's group too: the group names every component
+/// the list names, every one given beside it, and the heads record. Revert check: refuse a given `app_components` as a
+/// taken id, and a member cannot found a room from its hub's answer.
+#[test]
+fn a_member_founds_a_group_from_its_hubs_app_components() {
+    use crate::mimi::app_components::{component_ids, encode_component_ids, APP_COMPONENTS};
+    let device = SigningKey::from_bytes(&[13; 32]);
+    let (_, founder, _, _) = member(&device);
+    let given = vec![
+        (
+            APP_COMPONENTS,
+            encode_component_ids(&[0x0024, 0x0025, 0x0027]).unwrap(),
+        ),
+        (0x0024, b"operational".to_vec()),
+        (0x0025, b"roles".to_vec()),
+        (0x0027, b"policy".to_vec()),
+        (0x0022, b"founder".to_vec()),
+    ];
+    let room = mimi_create_member_group_with("room".to_owned(), founder.clone(), given)
+        .unwrap_or_else(|e| {
+            panic!("PLANT-MEMBER-GIVEN-REFUSED: a member's group refused its hub's app_components: {e}")
+        });
+    let opened = crate::mls::pending::open_group(room, founder).unwrap();
+    let named = opened
+        .group
+        .extensions()
+        .app_data_dictionary()
+        .and_then(|dictionary| dictionary.dictionary().get(&APP_COMPONENTS))
+        .and_then(component_ids)
+        .unwrap();
+    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let mut expected = vec![0x0022, 0x0024, 0x0025, 0x0027, heads];
+    expected.sort_unstable();
+    assert_eq!(named, expected);
+    let listed = opened
+        .group
+        .own_leaf_node()
+        .unwrap()
+        .extensions()
+        .app_data_dictionary()
+        .and_then(|dictionary| dictionary.dictionary().get(&APP_COMPONENTS))
+        .and_then(component_ids)
+        .unwrap();
+    assert!(
+        named.iter().all(|id| listed.contains(id)),
+        "the founder's leaf lists every component its room names: {listed:04x?}"
+    );
 }
 
 /// A member's group lists each leaf with its signature key and the bindings it carries, read without the member's
@@ -777,7 +834,8 @@ fn listed_components(package: &[u8]) -> Vec<u16> {
 
 /// A member leaf lists what it supports: `app_components` itself, the `did_webvh_heads` record its credential type
 /// requires, the carrier binding, and the components its application named, with one GREASE value; so a provider holding
-/// a request that requires `did_webvh` to the heads record hands its packages out. A Basic leaf lists nothing.
+/// a request that requires `did_webvh` to the heads record hands its packages out. A Basic leaf lists the MIMI room
+/// components, never the heads record.
 #[test]
 fn a_member_leaf_lists_the_components_it_supports() {
     use crate::mimi::didwebvh_rules::{heads_component, APP_COMPONENTS};
@@ -811,7 +869,13 @@ fn a_member_leaf_lists_the_components_it_supports() {
 
     let (_, _, basic) = mimi_generate_identity_app_data("plain".to_owned(), now()).unwrap();
     let (_, plain) = mimi_add_key_packages(basic, 1, false, now()).unwrap();
-    assert!(listed_components(&plain[0]).is_empty());
+    let plain_listed = listed_components(&plain[0]);
+    assert!(
+        crate::mimi::app_components::MIMI_ROOM_COMPONENTS
+            .iter()
+            .all(|id| plain_listed.contains(id)),
+        "{plain_listed:04x?}"
+    );
     assert!(!key_package_names_heads(&plain[0]));
     assert!(set_member_components(
         mimi_generate_identity_app_data("plain".to_owned(), now())

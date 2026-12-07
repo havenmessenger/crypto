@@ -25,9 +25,7 @@ use super::app_data::Change;
 use crate::credential::{self, MemberCredential};
 use crate::mls::commit_refusal::CommitRefusal;
 
-/// The `app_components` component of mls-extensions (its §7.5: 0x0001), the list of components a group's members
-/// implement.
-pub const APP_COMPONENTS: u16 = 0x0001;
+pub use super::app_components::{component_ids, APP_COMPONENTS};
 
 /// The record's component ID, `None` when this process reads no `did_webvh` credential (then the record is a component
 /// the crate has no rule for, and the caller's resolver decides it as any other).
@@ -240,8 +238,9 @@ pub fn join_on_records(
     rules::check_join(heads.unwrap_or(&empty), &as_leaves(leaves)).map_err(rule)
 }
 
-/// The app data components a room founded by the `did_webvh` member `log` starts with: `app_components` naming the
-/// record, and the record holding `log`'s head, so the room's first epoch already meets the draft's GroupContext
+/// The app data component a room founded by the `did_webvh` member `log` starts with: the record holding `log`'s head,
+/// which the room's `app_components` names as it names every component the room is founded with
+/// ([`super::app_components::room_components`]), so the room's first epoch already meets the draft's GroupContext
 /// requirements and every Commit after it is checked against the record. Refused when this process reads no `did_webvh`
 /// credential.
 pub fn founding_components(log: &VerifiedLog) -> anyhow::Result<Vec<(u16, Vec<u8>)>> {
@@ -252,11 +251,7 @@ pub fn founding_components(log: &VerifiedLog) -> anyhow::Result<Vec<(u16, Vec<u8
     let record = record
         .encode()
         .map_err(|_| anyhow::anyhow!("the did_webvh_heads record does not encode"))?;
-    // `ComponentID component_ids<V>`: two IDs, four bytes, behind a one-byte RFC 9420 length.
-    let mut named = vec![4u8];
-    named.extend_from_slice(&APP_COMPONENTS.to_be_bytes());
-    named.extend_from_slice(&heads.to_be_bytes());
-    Ok(vec![(APP_COMPONENTS, named), (heads, record)])
+    Ok(vec![(heads, record)])
 }
 
 /// Why a `did_webvh` member is refused in a room whose state does not live in the app data dictionary: such a room
@@ -363,56 +358,6 @@ pub fn heads_update<'a>(
         .encode()
         .map(Some)
         .map_err(|_| "the did_webvh_heads update does not encode")
-}
-
-/// An `app_components` value naming `ids`, as [`component_ids`] reads one: the IDs, two bytes each, behind an RFC 9420
-/// §2.1.2 length. A list too long for a two-byte length is refused.
-pub fn encode_component_ids(ids: &[u16]) -> anyhow::Result<Vec<u8>> {
-    let length = ids.len() * 2;
-    let mut value = Vec::with_capacity(length + 2);
-    if length < 0x40 {
-        value.push(u8::try_from(length)?);
-    } else {
-        anyhow::ensure!(
-            length < 0x4000,
-            "an app_components list this long does not encode"
-        );
-        value.extend_from_slice(&(0x4000 | u16::try_from(length)?).to_be_bytes());
-    }
-    for id in ids {
-        value.extend_from_slice(&id.to_be_bytes());
-    }
-    Ok(value)
-}
-
-/// The component IDs of an `app_components` value: `ComponentID component_ids<V>` (mls-extensions §5), a vector of
-/// two-byte IDs behind an RFC 9420 §2.1.2 length.
-pub fn component_ids(value: &[u8]) -> Option<Vec<u16>> {
-    let (&first, rest) = value.split_first()?;
-    let (length, rest) = match first >> 6 {
-        0 => (usize::from(first), rest),
-        1 => {
-            let (&second, rest) = rest.split_first()?;
-            (usize::from(first & 0x3f) << 8 | usize::from(second), rest)
-        }
-        2 => {
-            let (bytes, rest) = rest.split_at_checked(3)?;
-            let mut length = usize::from(first & 0x3f);
-            for &byte in bytes {
-                length = length << 8 | usize::from(byte);
-            }
-            (length, rest)
-        }
-        _ => return None,
-    };
-    if rest.len() != length || length % 2 != 0 {
-        return None;
-    }
-    Some(
-        rest.chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-            .collect(),
-    )
 }
 
 /// What a broken rule is answered with, by the draft's name for it.

@@ -89,13 +89,14 @@ pub fn regenerate_key_package(
     bundle_bytes: Vec<u8>,
     now_secs: i64,
 ) -> anyhow::Result<(String, Vec<u8>, Vec<u8>)> {
-    regenerate_key_package_with_capabilities(bundle_bytes, now_secs, None)
+    regenerate_key_package_with_capabilities(bundle_bytes, now_secs, None, None)
 }
 
 pub(crate) fn regenerate_key_package_with_capabilities(
     bundle_bytes: Vec<u8>,
     now_secs: i64,
     required_capabilities: Option<Capabilities>,
+    leaf_extensions: Option<Extensions<LeafNode>>,
 ) -> anyhow::Result<(String, Vec<u8>, Vec<u8>)> {
     // The owned JSON-serialized bundle bytes carry the same plaintext private
     // key the deserialized IdentityBundle wipes on drop - wrap on entry so the raw input
@@ -171,7 +172,12 @@ pub(crate) fn regenerate_key_package_with_capabilities(
         (Some((capabilities, extensions)), _) => builder
             .leaf_node_capabilities(capabilities)
             .leaf_node_extensions(extensions),
-        (None, Some(capabilities)) => builder.leaf_node_capabilities(capabilities),
+        (None, Some(capabilities)) => match leaf_extensions {
+            Some(extensions) => builder
+                .leaf_node_capabilities(capabilities)
+                .leaf_node_extensions(extensions),
+            None => builder.leaf_node_capabilities(capabilities),
+        },
         (None, None) => {
             builder.leaf_node_capabilities(crate::mls::capabilities::plain_leaf_capabilities())
         }

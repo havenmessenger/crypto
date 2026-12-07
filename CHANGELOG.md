@@ -5,6 +5,25 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- A room founded by `mimi::app_data::mimi_create_group_app_data` (and its `_with_id` form, and with `did-webvh` the
+  member creators) names in its `app_components` every component it holds, other than `app_components` and
+  `safe_aad`, together with every one a given `app_components` list names (mls-extensions §5: a GroupContext holding
+  state for a component its list does not name is invalid, including the one a new member receives in a Welcome). A
+  given list that does not decode is refused. `mimi::didwebvh_rules::founding_components` now returns the
+  `did_webvh_heads` record alone, and a member's group takes an `app_components` given beside it, such as the one a
+  room's hub hands its creator, where it was refused as a taken id; `COMPONENT_ID_TAKEN` names the heads record and a
+  repeated id.
+- A Basic leaf made for an app data room (its identity, regenerated and added KeyPackages, and the leaf it founds a
+  room with) lists the components it supports in its `app_components`: those of a MIMI room
+  (`mimi::app_components::MIMI_ROOM_COMPONENTS`: `app_components`, the participant list, operational policy, roles
+  list and base room policy) and one GREASE value. A member leaf lists them too, beside what it listed before. A leaf
+  made before lists nothing until its owner makes a new KeyPackage.
+- `mimi::app_components`, with `mimi-app-data`: the `app_components` codec (`encode_component_ids`,
+  `component_ids`), `room_components`, `leaf_components` and `basic_leaf_extensions`.
+- A ratchet tree bundled beside a Welcome is joined only as the group's own: the tree the group was joined with must be
+  the bundled one, byte for byte, or the join is refused. When the Welcome's GroupInfo carries its own tree, a bundled
+  tree that differs is refused, never set aside.
+
 - `mimi::app_data::mimi_commit_app_data_bundle_removing_leaves`: `mimi_commit_app_data_bundle`, removing exact leaves,
   each named by its leaf index and the signature key the committer saw there. A member that holds several leaves (one
   per device) has one identity for all of them, so one of its leaves is removed this way. An index that holds no leaf,
@@ -19,7 +38,7 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
   (`MemberLeaf::components`, absent from a bundle made before it); `leaf_names_heads` and `key_package_names_heads`
   tell whether a leaf lists the record. `carried_key_package_count` counts only packages that list it: a package made
   before stays held, so a Welcome made from it still joins, but a pool holding it is replaced.
-  `mimi::didwebvh_rules::encode_component_ids` encodes an `app_components` value.
+  `mimi::app_components::encode_component_ids` encodes an `app_components` value.
 - `mimi::heads_update_versions`, with `did-webvh`: the entries of a `did_webvh_heads` update, each as its SCID and its
   head's version number, refused when the update does not decode or is not sorted, as `resolve_heads` refuses it. A
   reader that keeps no group state, such as a hub judging a Commit, can compare a Commit's record update with the newest

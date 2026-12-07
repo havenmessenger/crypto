@@ -118,24 +118,22 @@ pub(crate) const ROOM_PROPOSALS: [ProposalType; 1] = [ProposalType::AppDataUpdat
 /// The credential types an app data room requires every member to support: Basic.
 pub(crate) const ROOM_CREDENTIALS: [CredentialType; 1] = [CredentialType::Basic];
 
-/// What sets a member leaf apart from a Basic one in an app data room: its capabilities and its leaf extensions.
-type MemberLeafParts = (Capabilities, Extensions<LeafNode>);
+/// An app data room leaf's capabilities and leaf extensions.
+pub(crate) type LeafParts = (Capabilities, Extensions<LeafNode>);
 
-/// The credential an app data room's leaf for `identity` carries, and, for a member leaf, the capabilities and leaf
-/// extensions that set it apart: its `did_webvh` credential type, and its carrier bindings. `None` for a Basic leaf,
-/// which advertises [`mimi_app_data_capabilities`] as it always has.
-fn app_data_leaf(
-    identity: &IdentityBundle,
-) -> anyhow::Result<(CredentialWithKey, Option<MemberLeafParts>)> {
+/// The credential an app data room's leaf for `identity` carries, with the leaf's capabilities and leaf extensions. A
+/// member leaf's set it apart: its `did_webvh` credential type, and its carrier bindings. A Basic leaf advertises
+/// [`mimi_app_data_capabilities`] and lists the components it supports ([`basic_leaf_parts`]).
+fn app_data_leaf(identity: &IdentityBundle) -> anyhow::Result<(CredentialWithKey, LeafParts)> {
     #[cfg(feature = "did-webvh")]
     {
         let credential = crate::mls::member_leaf::app_data_credential(identity)?;
         let leaf = match &identity.member {
-            Some(member) => Some((
+            Some(member) => (
                 crate::mls::member_leaf::member_capabilities()?,
                 crate::mls::member_leaf::member_leaf_extensions(member)?,
-            )),
-            None => None,
+            ),
+            None => basic_leaf_parts()?,
         };
         Ok((credential, leaf))
     }
@@ -150,8 +148,17 @@ fn app_data_leaf(
             signature_key: SignaturePublicKey::try_from(identity.public_key_bytes.clone())
                 .map_err(|_| anyhow::anyhow!("Invalid public key bytes in stored bundle"))?,
         };
-        Ok((credential, None))
+        Ok((credential, basic_leaf_parts()?))
     }
+}
+
+/// A Basic app data room leaf's capabilities ([`mimi_app_data_capabilities`]) and leaf extensions: its `app_components`
+/// list ([`super::app_components::basic_leaf_extensions`]).
+pub(crate) fn basic_leaf_parts() -> anyhow::Result<LeafParts> {
+    Ok((
+        mimi_app_data_capabilities(),
+        super::app_components::basic_leaf_extensions()?,
+    ))
 }
 
 /// A new MIMI identity whose KeyPackage advertises [`mimi_app_data_capabilities`], credentialed as `user_id`.
@@ -164,12 +171,14 @@ pub fn mimi_generate_identity_app_data(
         .crypto()
         .signature_key_gen(SignatureScheme::ED25519)
         .map_err(|e| anyhow::anyhow!("Crypto error: {:?}", e))?;
+    let (capabilities, leaf_extensions) = basic_leaf_parts()?;
     crate::identity::build_identity_with_capabilities(
         user_id,
         now_secs,
         priv_bytes,
         pub_bytes,
-        mimi_app_data_capabilities(),
+        capabilities,
+        Some(leaf_extensions),
     )
 }
 
@@ -192,10 +201,12 @@ pub fn mimi_regenerate_key_package_app_data(
         "the bundle holds KeyPackages its provider may still hand out; add more instead of replacing them"
     );
     drop(identity);
+    let (capabilities, leaf_extensions) = basic_leaf_parts()?;
     crate::mls::groups::regenerate_key_package_with_capabilities(
         bundle_bytes.to_vec(),
         now_secs,
-        Some(mimi_app_data_capabilities()),
+        Some(capabilities),
+        Some(leaf_extensions),
     )
 }
 
@@ -271,12 +282,9 @@ pub fn mimi_add_key_packages(
         let builder = KeyPackage::builder()
             .key_package_extensions(Extensions::empty())
             .key_package_lifetime(crate::mls::make_lifetime(now)?);
-        let builder = match &leaf {
-            Some((capabilities, extensions)) => builder
-                .leaf_node_capabilities(capabilities.clone())
-                .leaf_node_extensions(extensions.clone()),
-            None => builder.leaf_node_capabilities(mimi_app_data_capabilities()),
-        };
+        let builder = builder
+            .leaf_node_capabilities(leaf.0.clone())
+            .leaf_node_extensions(leaf.1.clone());
         let builder = if marked {
             builder.mark_as_last_resort()
         } else {
@@ -334,12 +342,17 @@ pub fn mimi_create_group_app_data_with_id(
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {:?}", e))?;
     let provider = OpenMlsRustCrypto::default();
     let mut dictionary = AppDataDictionary::new();
-    for (component, value) in components {
+    for (component, value) in &components {
         anyhow::ensure!(
-            dictionary.insert(component, value).is_none(),
+            dictionary.insert(*component, value.clone()).is_none(),
             "component {component} is given twice"
         );
     }
+    dictionary.insert(
+        super::app_components::APP_COMPONENTS,
+        super::app_components::room_components(&components)?,
+    );
+    drop(components);
     let extensions = Extensions::from_vec(vec![
         Extension::AppDataDictionary(AppDataDictionaryExtension::new(dictionary)),
         Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
@@ -355,14 +368,12 @@ pub fn mimi_create_group_app_data_with_id(
         .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
         .use_ratchet_tree_extension(true)
         .with_group_context_extensions(extensions);
-    let config = match leaf {
-        Some((capabilities, extensions)) => config
-            .capabilities(capabilities)
-            .with_leaf_node_extensions(extensions)
-            .map_err(|e| anyhow::anyhow!("Invalid leaf extensions: {e:?}"))?,
-        None => config.capabilities(mimi_app_data_capabilities()),
-    }
-    .build();
+    let (capabilities, leaf_extensions) = leaf;
+    let config = config
+        .capabilities(capabilities)
+        .with_leaf_node_extensions(leaf_extensions)
+        .map_err(|e| anyhow::anyhow!("Invalid leaf extensions: {e:?}"))?
+        .build();
     let signer = MlsSigner {
         key: Zeroizing::new(mem::take(&mut identity.private_key)),
         scheme: identity.signature_scheme,

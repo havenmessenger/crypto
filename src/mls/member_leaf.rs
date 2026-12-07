@@ -112,34 +112,27 @@ pub(crate) mod app_data {
         pub(crate) static LEAVES_LIST_NOTHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
-    /// The GREASE values (RFC 9420 §13.5) a leaf's `app_components` list may carry, which every reader ignores
-    /// (mls-extensions §5.1).
-    const GREASE: [u16; 15] = [
-        0x0A0A, 0x1A1A, 0x2A2A, 0x3A3A, 0x4A4A, 0x5A5A, 0x6A6A, 0x7A7A, 0x8A8A, 0x9A9A, 0xAAAA,
-        0xBABA, 0xCACA, 0xDADA, 0xEAEA,
-    ];
-
     /// The components a member leaf supports, as its `app_components` lists them (mls-extensions §5, a `LeafNode`'s list
-    /// being the components it supports): `app_components` itself (§4.6), the `did_webvh_heads` record, which a client
-    /// that lists the `did_webvh` credential type MUST list (draft-atwood-mls-didwebvh-credential §The Heads
-    /// Component), the carrier binding, and the components `member` names for its application; with one GREASE value.
+    /// being the components it supports): those of a MIMI room, `app_components` itself among them
+    /// ([`crate::mimi::app_components::MIMI_ROOM_COMPONENTS`]), the `did_webvh_heads` record, which a client that lists
+    /// the `did_webvh` credential type MUST list (draft-atwood-mls-didwebvh-credential §The Heads Component), the
+    /// carrier binding, and the components `member` names for its application; with one GREASE value.
     fn supported_components(member: &MemberLeaf) -> anyhow::Result<Vec<u16>> {
-        use crate::mimi::didwebvh_rules::{heads_component, APP_COMPONENTS};
+        use crate::mimi::didwebvh_rules::heads_component;
         let heads = heads_component().ok_or_else(|| {
             anyhow::anyhow!("did_webvh credentials are not read in this deployment")
         })?;
-        let mut ids = vec![APP_COMPONENTS, heads, CARRIER_BINDING_COMPONENT];
-        ids.extend(&member.components);
-        ids.sort_unstable();
-        ids.dedup();
-        ids.push(GREASE[usize::from(rand::random::<u8>()) % GREASE.len()]);
-        Ok(ids)
+        Ok(crate::mimi::app_components::leaf_components(
+            [heads, CARRIER_BINDING_COMPONENT]
+                .into_iter()
+                .chain(member.components.iter().copied()),
+        ))
     }
 
     /// The leaf extensions an app data room's leaf for `identity` carries, for a member leaf: the carrier bindings, and
     /// the `app_components` list of what the leaf supports ([`supported_components`]), in its app data dictionary.
     pub fn member_leaf_extensions(member: &MemberLeaf) -> anyhow::Result<Extensions<LeafNode>> {
-        use crate::mimi::didwebvh_rules::{encode_component_ids, APP_COMPONENTS};
+        use crate::mimi::app_components::{encode_component_ids, APP_COMPONENTS};
         let mut dictionary = AppDataDictionary::new();
         dictionary.insert(CARRIER_BINDING_COMPONENT, encode_bindings(&member.bindings));
         #[cfg(test)]
@@ -340,9 +333,9 @@ pub(crate) mod app_data {
         "the bundle holds no member leaf, so no member's group is created from it";
 
     /// A new MIMI room's group, created by the member leaf `bundle_bytes` holds: an app data room
-    /// (`mimi_create_group_app_data`) whose `app_components` name the `did_webvh_heads` record and whose record holds the
-    /// creator's log head ([`crate::mimi::didwebvh_rules::founding_components`]), so the group meets the credential's
-    /// group rules from its first epoch. Refused with [`NO_MEMBER_LEAF`] for a bundle without a member leaf, and when
+    /// (`mimi_create_group_app_data`) holding the `did_webvh_heads` record, with the creator's log head
+    /// ([`crate::mimi::didwebvh_rules::founding_components`]), and naming it in its `app_components`, so the group meets
+    /// the credential's group rules from its first epoch. Refused with [`NO_MEMBER_LEAF`] for a bundle without a member leaf, and when
     /// the member's credential does not verify or authorize the bundle's signature key.
     pub fn mimi_create_member_group(
         group_id: String,
@@ -351,17 +344,17 @@ pub(crate) mod app_data {
         mimi_create_member_group_with(group_id, bundle_bytes, Vec::new())
     }
 
-    /// Why a group is not created with the components given: one of them has the id of `app_components`, of the
-    /// `did_webvh_heads` record, or of a component given before it. The first two are the member's own founding
-    /// components, which are never replaced or merged.
+    /// Why a group is not created with the components given: one of them has the id of the `did_webvh_heads` record,
+    /// which is the member's own founding component and is never replaced, or of a component given before it.
     pub const COMPONENT_ID_TAKEN: &str =
         "a component given for the member's group has an id that is already taken";
 
     /// [`mimi_create_member_group`], with `components` (id, value) in the group's app data dictionary beside the
-    /// member's own founding components: the state a room's hub hands its creator (its roles list, base room policy and
-    /// operational policy) and the room's participant list, as the caller encodes them. Refused with
-    /// [`COMPONENT_ID_TAKEN`], before any group is made, when a given component's id is that of `app_components`, of
-    /// the heads record, or of one given before it.
+    /// member's own founding component: the state a room's hub hands its creator (its `app_components`, roles list, base
+    /// room policy and operational policy) and the room's participant list, as the caller encodes them. The room's
+    /// `app_components` names every component it holds and every one a given list names
+    /// ([`crate::mimi::app_components::room_components`]). Refused with [`COMPONENT_ID_TAKEN`], before any group is
+    /// made, when a given component's id is that of the heads record or of one given before it.
     pub fn mimi_create_member_group_with(
         group_id: String,
         bundle_bytes: Vec<u8>,
