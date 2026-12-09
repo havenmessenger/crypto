@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """No build of this crate compiles serde_json with its raw_value feature.
 
-The RUSTSEC-2026-0649 and RUSTSEC-2026-0650 ignores in deny.toml rest on this. Both concern RawValue, and every RawValue
-path in serde_json 1.0.154 is compiled only with the raw_value feature: `mod raw` in lib.rs and the RawValue token checks
-in de.rs, value/de.rs and value/ser.rs. Without it the private token is an ordinary map key, and parsing stays under the
-deserializer's recursion limit. So the ignores hold while
+serde_json's RawValue paths have carried advisories (RUSTSEC-2026-0649 and RUSTSEC-2026-0650, fixed in 1.0.157), and
+every RawValue path is compiled only with the raw_value feature: `mod raw` in lib.rs and the RawValue token checks in
+de.rs, value/de.rs and value/ser.rs. Without it the private token is an ordinary map key, and parsing stays under the
+deserializer's recursion limit. Nothing here uses RawValue, so this keeps that surface out of every build, which holds
+while
 
     cargo's resolved graph, with every feature of this crate on, gives no serde_json the raw_value feature.
 
