@@ -24,10 +24,10 @@ OPENMLS_AT_A_REVISION = re.compile(r"^git\+https://github\.com/openmls/openmls\?
 # repository at an exact revision, and only that one crate may come from there.
 DIDWEBVH_AT_A_REVISION = re.compile(r"^git\+https://github\.com/MarkAtwood/mimid\?rev=([0-9a-f]{40})#\1$")
 FROM_DIDWEBVH_REPOSITORY = {"mls-didwebvh"}
-# The [patch] in Cargo.toml takes mls-didwebvh from a fork instead: the upstream revision this crate names, with only
-# its exact serde_json pin moved to =1.0.157 for the RUSTSEC-2026-0649 and RUSTSEC-2026-0650 advisories. Its did:webvh
-# outputs are byte-identical to the upstream revision's. Only this one revision of the fork is accepted; moving it is a
-# decision, made here.
+# The [patch] in Cargo.toml takes mls-didwebvh from a fork instead: one commit on the upstream revision this crate
+# names that moves only the workspace's exact serde_json pin to =1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650,
+# RUSTSEC-2026-0659); the crate's own source is unchanged. Only this one revision of the fork is accepted; moving it is
+# a decision, made here.
 DIDWEBVH_FORK_REVISION = "829e89fcd0bb31928fdb6359b1a31f44acc34ec5"
 DIDWEBVH_FORK = f"git+https://github.com/havenmessenger/mimid?rev={DIDWEBVH_FORK_REVISION}#{DIDWEBVH_FORK_REVISION}"
 EXPECTED_LOCAL = {"crypto-core"}

@@ -98,9 +98,10 @@ openmls = { git = "https://github.com/openmls/openmls", rev = "ba267737b9511e538
 [patch."https://github.com/MarkAtwood/crate-jmap"]
 jmap-did-types = "=0.6.2"
 
-# mls-didwebvh is taken from a fork of its repository: the revision named above, with only its exact serde_json pin
-# moved to =1.0.157 for the RUSTSEC-2026-0649 and RUSTSEC-2026-0650 advisories. Consumers of this crate carry the same
-# patch at their own roots. scripts/check_manifest_purity.py accepts this one fork revision and no other.
+# mls-didwebvh is taken from a fork of its repository: one commit on the revision named above that moves only the
+# workspace's exact serde_json pin to =1.0.157, for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659; the
+# crate's own source is unchanged. Consumers of this crate carry the same patch at their own roots.
+# scripts/check_manifest_purity.py accepts this one fork revision and no other.
 [patch."https://github.com/MarkAtwood/mimid"]
 mls-didwebvh = { git = "https://github.com/havenmessenger/mimid", rev = "829e89fcd0bb31928fdb6359b1a31f44acc34ec5" }
 
