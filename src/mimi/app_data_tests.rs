@@ -932,6 +932,67 @@ fn the_first_commit_carries_what_a_hub_tracks_the_room_from() {
     );
 }
 
+/// The bundle's GroupInfo carries no ratchet tree: the tree travels beside it, as the MIMI protocol's `HandshakeBundle`
+/// sends it, and a hub that takes the pair refuses a GroupInfo that carries the tree as well. The pair still makes a
+/// valid group: the GroupInfo's signer leaf and the tree hash in its context verify against the tree beside it. Revert
+/// check: export the GroupInfo with the tree and the first assertion fails.
+#[test]
+fn the_bundles_group_info_carries_no_tree_and_verifies_against_the_tree_beside_it() {
+    let (_, _, _, bundle) = first_commit_bundle();
+    let info = openmls::messages::group_info::VerifiableGroupInfo::tls_deserialize_exact(
+        bundle.group_info.as_slice(),
+    )
+    .unwrap();
+    assert!(
+        info.extensions().ratchet_tree().is_none(),
+        "PLANT-MIMI-BUNDLE-TREELESS-GROUP-INFO: the GroupInfo carries no ratchet tree"
+    );
+    crate::mimi::group_info::inspect_group_info(&bundle.group_info, &bundle.ratchet_tree)
+        .expect("the GroupInfo verifies against the tree beside it");
+}
+
+/// The bundle's GroupInfo is exported from a throwaway copy of the group after the commit. It is the GroupInfo the
+/// committer's own state exports once the commit is installed, byte for byte (Ed25519 signs deterministically), and
+/// exporting a GroupInfo writes nothing to the state it is exported from. Revert check: export the bundle's GroupInfo
+/// from any other epoch, signer or tree setting and the bytes differ.
+#[test]
+fn the_bundles_group_info_is_the_one_the_installed_group_exports() {
+    let (room, alice, _, bundle) = first_commit_bundle();
+    let installed = confirm(bundle.pending, &room);
+    let opened = open_group(installed, alice).unwrap();
+    let stored = |opened: &crate::mls::pending::OpenedGroup| {
+        let mut entries: Vec<(Vec<u8>, Vec<u8>)> = opened
+            .provider
+            .storage()
+            .values
+            .read()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .collect();
+        entries.sort();
+        entries
+    };
+    let before = stored(&opened);
+    let message = opened
+        .group
+        .export_group_info(opened.provider.crypto(), &opened.signer, false)
+        .unwrap();
+    let MlsMessageBodyOut::GroupInfo(exported) = message.body() else {
+        panic!("the exported message is not a GroupInfo");
+    };
+    assert_eq!(
+        exported.tls_serialize_detached().unwrap(),
+        bundle.group_info,
+        "PLANT-MIMI-BUNDLE-GROUP-INFO-IS-SUCCESSORS: the installed group exports the bundle's GroupInfo"
+    );
+    assert_eq!(
+        stored(&opened),
+        before,
+        "exporting a GroupInfo writes nothing to the group's state"
+    );
+}
+
 /// The bundle's Welcome is the bare RFC 9420 Welcome. A hub delivers it wrapped as an MLSMessage, with no tree beside
 /// it, and the added member joins from that alone, since the Welcome's GroupInfo carries the tree.
 #[test]

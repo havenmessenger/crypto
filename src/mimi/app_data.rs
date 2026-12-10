@@ -18,7 +18,7 @@ use tls_codec::{Deserialize as _, Serialize as _};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use super::{member_index, validated_key_package};
-use crate::mls::pending::{open_group, staged_with_tree, PendingCommit, WelcomeForm};
+use crate::mls::pending::{open_group, staged_for_hub, PendingCommit, WelcomeForm};
 use crate::mls::{GroupState, IdentityBundle, MlsSigner};
 
 /// One change to a component that a commit carries.
@@ -433,7 +433,8 @@ pub struct MimiCommitBundle {
     /// The Welcome for added members, as the bare RFC 9420 `Welcome`, not wrapped in an `MLSMessage`.
     pub welcome: Option<Vec<u8>>,
     /// The `GroupInfo` for the epoch after the commit, signed by the committer, TLS-encoded and not wrapped in an
-    /// `MLSMessage`. It carries the ratchet tree extension and, as openmls puts in every `GroupInfo` it exports, the
+    /// `MLSMessage`. It carries no ratchet tree extension: the tree travels beside it, in [`Self::ratchet_tree`], as the
+    /// MIMI protocol's `HandshakeBundle` sends it. As openmls puts in every `GroupInfo` it exports, it carries the
     /// group's external public key; the room's operational policy decides whether an external commit is accepted.
     pub group_info: Vec<u8>,
     /// The group's ratchet tree after the commit, TLS-encoded (`optional<Node> ratchet_tree<V>`).
@@ -581,8 +582,9 @@ fn commit_app_data_bundle(
         .propose_removals(leaves)
         .load_psks(opened.provider.storage())
         .map_err(|e| anyhow::anyhow!("Error loading psks: {:?}", e))?
-        // A GroupInfo with the tree, whatever the group's stored configuration says (see MIMI_COMMIT_GROUP_INFO).
-        .use_ratchet_tree_extension(super::MIMI_COMMIT_GROUP_INFO);
+        // See MIMI_WELCOME_RATCHET_TREE. The GroupInfo the hub takes is exported from the group after the commit.
+        .use_ratchet_tree_extension(super::MIMI_WELCOME_RATCHET_TREE)
+        .create_group_info(false);
     // Every AppDataUpdate the commit covers: those other members proposed (a leave), included by reference, then this
     // commit's own, sorted by component and otherwise in the commit's order, the order receivers resolve them in.
     let operations: Vec<(u16, AppDataUpdateOperation)> = stage
@@ -617,12 +619,8 @@ fn commit_app_data_bundle(
         .welcome()
         .map(tls_codec::Serialize::tls_serialize_detached)
         .transpose()?;
-    let group_info = messages
-        .group_info()
-        .ok_or_else(|| anyhow::anyhow!("the commit made no GroupInfo"))?
-        .tls_serialize_detached()?;
     let (commit, welcome, _) = messages.into_messages();
-    let (pending, ratchet_tree) = staged_with_tree(
+    let (pending, successor) = staged_for_hub(
         opened,
         &commit,
         welcome.map(WelcomeForm::WithRatchetTree),
@@ -631,8 +629,8 @@ fn commit_app_data_bundle(
     Ok(MimiCommitBundle {
         pending,
         welcome: bare_welcome,
-        group_info,
-        ratchet_tree,
+        group_info: successor.group_info,
+        ratchet_tree: successor.ratchet_tree,
     })
 }
 

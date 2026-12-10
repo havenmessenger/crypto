@@ -772,32 +772,51 @@ pub(crate) fn staged(
     staged_with(opened, commit, welcome, own_proposals, false).map(|(pending, _)| pending)
 }
 
-/// [`staged`], and the group's ratchet tree after the commit, TLS-encoded: what a hub that tracks the group's tree
-/// needs with the commit.
+/// What a hub that tracks a group's tree takes beside a commit: the group's `GroupInfo` and ratchet tree after it,
+/// each TLS-encoded and not wrapped in an `MLSMessage`.
 #[cfg(feature = "mimi-app-data")]
-pub(crate) fn staged_with_tree(
+pub(crate) struct HubSuccessor {
+    /// Signed by the committer, without the ratchet tree extension: the tree travels beside it.
+    pub(crate) group_info: Vec<u8>,
+    pub(crate) ratchet_tree: Vec<u8>,
+}
+
+/// [`staged`], and the `GroupInfo` and ratchet tree after the commit that a hub tracking the group's tree takes with
+/// it. Both come from the group after the commit, as openmls exports them from a merged group, so the `GroupInfo` is
+/// the one the committer's own state exports once the commit is installed.
+#[cfg(feature = "mimi-app-data")]
+pub(crate) fn staged_for_hub(
     opened: OpenedGroup,
     commit: &MlsMessageOut,
     welcome: Option<WelcomeForm>,
     own_proposals: &[ProposalRef],
-) -> anyhow::Result<(PendingCommit, Vec<u8>)> {
-    let (pending, tree) = staged_with(opened, commit, welcome, own_proposals, true)?;
-    let tree =
-        tree.ok_or_else(|| anyhow::anyhow!("the successor's ratchet tree was not exported"))?;
-    Ok((pending, tree))
+) -> anyhow::Result<(PendingCommit, HubSuccessor)> {
+    let (pending, successor) = staged_with(opened, commit, welcome, own_proposals, true)?;
+    let (group_info, ratchet_tree) = successor
+        .ok_or_else(|| anyhow::anyhow!("the successor's GroupInfo and tree were not exported"))?;
+    Ok((
+        pending,
+        HubSuccessor {
+            group_info,
+            ratchet_tree,
+        },
+    ))
 }
+
+/// The successor's `GroupInfo` and ratchet tree, each TLS-encoded.
+type SuccessorExports = (Vec<u8>, Vec<u8>);
 
 fn staged_with(
     opened: OpenedGroup,
     commit: &MlsMessageOut,
     welcome: Option<WelcomeForm>,
     own_proposals: &[ProposalRef],
-    successor_tree: bool,
-) -> anyhow::Result<(PendingCommit, Option<Vec<u8>>)> {
+    for_hub: bool,
+) -> anyhow::Result<(PendingCommit, Option<SuccessorExports>)> {
     let OpenedGroup {
         provider,
         group,
-        signer: _,
+        signer,
         group_id,
         predecessor,
         predecessor_raw,
@@ -841,8 +860,9 @@ fn staged_with(
         None => None,
     };
 
-    // The successor, computed in a throwaway provider for the summary and the Welcome's tree, and
-    // wiped before return: it never leaves this function.
+    // The successor, computed in a throwaway provider for the summary, the Welcome's tree and what a hub takes, and
+    // wiped before return: it never leaves this function, and nothing written to it reaches the pending state, which
+    // was read above.
     let (scratch, mut after) = load_group(&storage).map_err(|e| anyhow::anyhow!("{e}"))?;
     after
         .merge_pending_commit(&scratch)
@@ -852,8 +872,8 @@ fn staged_with(
         "staged successor does not match its merge"
     );
     let summary = summarize(&group, &after).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let tree = successor_tree
-        .then(|| after.export_ratchet_tree().tls_serialize_detached())
+    let for_hub = for_hub
+        .then(|| hub_exports(&after, &scratch, &signer))
         .transpose()?;
     let welcome = match welcome {
         None => None,
@@ -888,7 +908,27 @@ fn staged_with(
                 restore,
             },
         },
-        tree,
+        for_hub,
+    ))
+}
+
+/// The `GroupInfo` and ratchet tree of `after`, the group after a commit, as a hub tracking its tree takes them. The
+/// `GroupInfo` carries no tree: a hub that takes the tree beside it, as the MIMI protocol's `HandshakeBundle` sends it,
+/// refuses a `GroupInfo` that carries it as well.
+fn hub_exports(
+    after: &MlsGroup,
+    provider: &OpenMlsRustCrypto,
+    signer: &MlsSigner,
+) -> anyhow::Result<SuccessorExports> {
+    let message = after
+        .export_group_info(provider.crypto(), signer, false)
+        .map_err(|e| anyhow::anyhow!("the successor's GroupInfo was not exported: {e:?}"))?;
+    let MlsMessageBodyOut::GroupInfo(group_info) = message.body() else {
+        anyhow::bail!("the exported message is not a GroupInfo");
+    };
+    Ok((
+        group_info.tls_serialize_detached()?,
+        after.export_ratchet_tree().tls_serialize_detached()?,
     ))
 }
 

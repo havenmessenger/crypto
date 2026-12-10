@@ -73,13 +73,13 @@ use crate::mls::{GroupState, IdentityBundle, MlsSigner};
 /// `build_identity_from_keypair` (the production path) takes the `appsync_caps` branch.
 pub const MIMI_PARTICIPANT_LIST_PROPOSAL_TYPE: u16 = 0xF7A0;
 
-/// Every Commit a member makes in a MIMI group carries a GroupInfo with the ratchet tree, whichever member makes it. A
-/// room's hub takes a Commit together with a full GroupInfo, so a member that could not produce one could change
-/// nothing in the room. openmls makes a Commit's GroupInfo only when the commit builder or the group's configuration
-/// asks for one, and the configuration is the one stored with the group, which for a member that joined from a Welcome
-/// may not ask; so each MIMI commit builder asks itself. The hub already tracks the group's public tree, so the
-/// GroupInfo tells it nothing it does not have.
-pub(crate) const MIMI_COMMIT_GROUP_INFO: bool = true;
+/// Whether a Welcome a member sends in a MIMI group carries the ratchet tree inside its encrypted `GroupInfo`, whatever
+/// the configuration stored with the group says (for a member that joined from a Welcome it may say nothing). The tree
+/// also travels beside every Welcome; a joiner whose path delivers a Welcome without the tree beside it joins from the
+/// copy inside. The commit builders make no `GroupInfo` of their own: openmls builds the Welcome's and the exported
+/// `GroupInfo`'s extensions from this one setting, and the `GroupInfo` a room's hub takes with a Commit carries no tree,
+/// so it is exported from the group after the commit instead.
+pub(crate) const MIMI_WELCOME_RATCHET_TREE: bool = true;
 
 /// Leaf capabilities that advertise the mimiParticipantList AppSync custom proposal, so a commit carrying
 /// it validates (openmls requires every member to advertise support). Suite pinned to 0x0001
@@ -598,8 +598,9 @@ pub fn mimi_accept_external_remove_proposal_pending(
         .add_proposal(queued.proposal().clone())
         .load_psks(opened.provider.storage())
         .map_err(|e| anyhow::anyhow!("Error loading psks: {:?}", e))?
-        // A GroupInfo with the tree, whatever the group's stored configuration says (see MIMI_COMMIT_GROUP_INFO).
-        .use_ratchet_tree_extension(MIMI_COMMIT_GROUP_INFO)
+        // See MIMI_WELCOME_RATCHET_TREE.
+        .use_ratchet_tree_extension(MIMI_WELCOME_RATCHET_TREE)
+        .create_group_info(false)
         .build(
             opened.provider.rand(),
             opened.provider.crypto(),
@@ -743,8 +744,9 @@ pub fn mimi_add_members_bulk_commit_appsync_pending_with_authenticated_data(
         .propose_adds(validated_kps) // + every Add, inlined by value
         .load_psks(opened.provider.storage())
         .map_err(|e| anyhow::anyhow!("Error loading psks: {:?}", e))?
-        // A GroupInfo with the tree, whatever the group's stored configuration says (see MIMI_COMMIT_GROUP_INFO).
-        .use_ratchet_tree_extension(MIMI_COMMIT_GROUP_INFO)
+        // See MIMI_WELCOME_RATCHET_TREE.
+        .use_ratchet_tree_extension(MIMI_WELCOME_RATCHET_TREE)
+        .create_group_info(false)
         .build(
             opened.provider.rand(),
             opened.provider.crypto(),
@@ -843,8 +845,9 @@ pub fn mimi_remove_member_commit_appsync_pending_with_authenticated_data(
         .propose_removals([target_index]) // + the Remove, inlined by value
         .load_psks(opened.provider.storage())
         .map_err(|e| anyhow::anyhow!("Error loading psks: {:?}", e))?
-        // A GroupInfo with the tree, whatever the group's stored configuration says (see MIMI_COMMIT_GROUP_INFO).
-        .use_ratchet_tree_extension(MIMI_COMMIT_GROUP_INFO)
+        // See MIMI_WELCOME_RATCHET_TREE.
+        .use_ratchet_tree_extension(MIMI_WELCOME_RATCHET_TREE)
+        .create_group_info(false)
         .build(
             opened.provider.rand(),
             opened.provider.crypto(),
@@ -901,8 +904,9 @@ pub fn mimi_replace_member_commit_appsync_pending_with_authenticated_data(
         .propose_adds([validated_kp]) // and the member replacing it, by value
         .load_psks(opened.provider.storage())
         .map_err(|e| anyhow::anyhow!("Error loading psks: {:?}", e))?
-        // A GroupInfo with the tree, whatever the group's stored configuration says (see MIMI_COMMIT_GROUP_INFO).
-        .use_ratchet_tree_extension(MIMI_COMMIT_GROUP_INFO)
+        // See MIMI_WELCOME_RATCHET_TREE.
+        .use_ratchet_tree_extension(MIMI_WELCOME_RATCHET_TREE)
+        .create_group_info(false)
         .build(
             opened.provider.rand(),
             opened.provider.crypto(),
