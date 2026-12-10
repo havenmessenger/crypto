@@ -5,6 +5,15 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- With `did-webvh`, a Commit that adds the first `did_webvh` member to an app data room whose `app_components` does
+  not name the `did_webvh_heads` record carries an AppDataUpdate to `app_components`, the room's list with the record
+  added, beside the record holding the member's head. A later `did_webvh` add, and a Basic one, leave `app_components`
+  as it is. A room holding a leaf that does not list the record cannot name it, and the add is refused before it is
+  sent, naming the leaf.
+- `app_components` is resolved by the crate in every build, never by the caller's resolver, as a room's hub resolves
+  it (mls-extensions-11 §5.1): the last update in a Commit is the complete new list, a remove alone deletes the entry,
+  and an update that does not decode as a list of component IDs is refused.
+
 - With `did-webvh`, a Basic leaf made for an app data room (`mimi_generate_identity_app_data`, `mimi_add_key_packages`
   for a Basic bundle) advertises the `did_webvh` credential type beside Basic and lists the `did_webvh_heads`
   component in its `app_components`, so a Basic member can be in a room whose members hold `did_webvh` credentials:
