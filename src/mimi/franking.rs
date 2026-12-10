@@ -115,4 +115,4 @@ pub fn mimi_encrypt_message_franked(
 
 #[cfg(test)]
 #[path = "franking_tests.rs"]
-mod tests;
+pub(crate) mod tests;

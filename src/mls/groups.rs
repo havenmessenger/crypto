@@ -482,6 +482,24 @@ pub(crate) fn decrypt_with_data(
     group_state_bytes: Vec<u8>,
     ciphertext_bytes: Vec<u8>,
 ) -> anyhow::Result<crate::mls::authenticated_data::DecryptedWithAuthenticatedData> {
+    let (state, content, sender, authenticated_data, ()) =
+        decrypt_inspected(group_state_bytes, ciphertext_bytes, |_| ())?;
+    Ok((state, content, sender, authenticated_data))
+}
+
+/// [`decrypt_with_data`], also returning what `inspect` reads from the processed message before its content is taken:
+/// (newGroupState, plaintext, sender, authenticatedData, inspected).
+pub(crate) fn decrypt_inspected<T>(
+    group_state_bytes: Vec<u8>,
+    ciphertext_bytes: Vec<u8>,
+    inspect: impl FnOnce(&ProcessedMessage) -> T,
+) -> anyhow::Result<(
+    Vec<u8>,
+    Vec<u8>,
+    crate::mls::AuthenticatedSender,
+    Vec<u8>,
+    T,
+)> {
     let group_state_bytes = Zeroizing::new(group_state_bytes);
     let mut state: GroupState = serde_json::from_slice(&group_state_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid group state: {:?}", e))?;
@@ -490,8 +508,8 @@ pub(crate) fn decrypt_with_data(
         let mut values = provider.storage().values.write().unwrap();
         *values = mem::take(&mut state.storage_map).into_iter().collect();
     }
-    let (content, sender, authenticated_data) =
-        decrypt_in_with_data(&provider, &state.group_id, &ciphertext_bytes)?;
+    let (content, sender, authenticated_data, inspected) =
+        decrypt_in_inspected(&provider, &state.group_id, &ciphertext_bytes, inspect)?;
     let new_storage_map = {
         let values = provider.storage().values.read().unwrap();
         values.clone().into_iter().collect()
@@ -506,6 +524,7 @@ pub(crate) fn decrypt_with_data(
         content,
         sender,
         authenticated_data,
+        inspected,
     ))
 }
 
@@ -528,6 +547,18 @@ pub(crate) fn decrypt_in_with_data(
     group_id: &[u8],
     ciphertext: &[u8],
 ) -> anyhow::Result<(Vec<u8>, crate::mls::AuthenticatedSender, Vec<u8>)> {
+    decrypt_in_inspected(provider, group_id, ciphertext, |_| ())
+        .map(|(content, sender, authenticated_data, ())| (content, sender, authenticated_data))
+}
+
+/// [`decrypt_in_with_data`], also returning what `inspect` reads from the processed message before its content is
+/// taken.
+pub(crate) fn decrypt_in_inspected<T>(
+    provider: &OpenMlsRustCrypto,
+    group_id: &[u8],
+    ciphertext: &[u8],
+    inspect: impl FnOnce(&ProcessedMessage) -> T,
+) -> anyhow::Result<(Vec<u8>, crate::mls::AuthenticatedSender, Vec<u8>, T)> {
     let group_id = GroupId::from_slice(group_id);
     let mut group = MlsGroup::load(provider.storage(), &group_id)
         .map_err(|e| anyhow::anyhow!("Error loading group: {:?}", e))?
@@ -550,6 +581,7 @@ pub(crate) fn decrypt_in_with_data(
     let sender = crate::mls::authenticated_sender(&group, &processed_message)?;
     let authenticated_data = processed_message.aad().to_vec();
     crate::mls::authenticated_data::check_incoming(&authenticated_data)?;
+    let inspected = inspect(&processed_message);
 
     let content = match processed_message.into_content() {
         ProcessedMessageContent::ApplicationMessage(app_msg) => app_msg.into_bytes(),
@@ -561,7 +593,7 @@ pub(crate) fn decrypt_in_with_data(
         _ => return Err(anyhow::anyhow!("Not an application message")),
     };
 
-    Ok((content, sender, authenticated_data))
+    Ok((content, sender, authenticated_data, inspected))
 }
 
 /// Add a member to the MLS group using their KeyPackage.

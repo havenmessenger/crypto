@@ -15,9 +15,9 @@ use openmls_traits::OpenMlsProvider;
 use tls_codec::Deserialize as _;
 
 const SUBMISSION: &[u8] = b"submission";
-const CONTENT: &[u8] = b"an encoded MIMI content";
+pub(crate) const CONTENT: &[u8] = b"an encoded MIMI content";
 
-fn hex(text: &str) -> Vec<u8> {
+pub(crate) fn hex(text: &str) -> Vec<u8> {
     (0..text.len())
         .step_by(2)
         .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
@@ -38,7 +38,7 @@ fn now_secs() -> i64 {
     .unwrap()
 }
 
-fn identity(name: &str) -> (Vec<u8>, Vec<u8>) {
+pub(crate) fn identity(name: &str) -> (Vec<u8>, Vec<u8>) {
     let (_, key_package, bundle) =
         mimi_generate_identity_app_data(format!("mimi://hub.example/u/{name}"), now_secs())
             .unwrap();
@@ -74,16 +74,33 @@ fn join(welcome: &[u8], bundle: Vec<u8>) -> Vec<u8> {
 
 /// The GroupContext components of a room as a MIMI hub that franks founds it: `frank_aad` and `franking_agent` in its
 /// `app_components`, `frank_aad` in its `safe_aad`, and the hub's `franking_agent`.
-fn franking_room() -> Vec<(u16, Vec<u8>)> {
+pub(crate) fn franking_room() -> Vec<(u16, Vec<u8>)> {
     vec![
         (APP_COMPONENTS, encode_component_ids(&[FRANK_AAD]).unwrap()),
         (SAFE_AAD, encode_component_ids(&[FRANK_AAD]).unwrap()),
-        (FRANKING_AGENT, b"the hub's key and credential".to_vec()),
+        (FRANKING_AGENT, hub_agent("mimi://hub.example")),
     ]
 }
 
+/// The franking key of the oracle vectors (`franking_gen.out`, `franking_key`): the Ed25519 key of the seed 0x55 * 32.
+pub(crate) const HUB_FRANKING_SEED: [u8; 32] = [0x55; 32];
+
+/// A `franking_agent` holding the hub's franking key and a Basic credential whose identity is `identity`.
+pub(crate) fn hub_agent(identity: &str) -> Vec<u8> {
+    use tls_codec::Serialize as _;
+    let key = ed25519_dalek::SigningKey::from_bytes(&HUB_FRANKING_SEED).verifying_key();
+    crate::mimi::frank_verify::FrankingAgentData {
+        franking_signature_key: key.to_bytes().to_vec().into(),
+        credential: openmls::prelude::BasicCredential::new(identity.as_bytes().to_vec()).into(),
+    }
+    .tls_serialize_detached()
+    .unwrap()
+}
+
 /// Alice's room of `components` with Bob in it: Alice's state and bundle, Bob's state and bundle.
-fn room_with_bob(components: Vec<(u16, Vec<u8>)>) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+pub(crate) fn room_with_bob(
+    components: Vec<(u16, Vec<u8>)>,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
     let (_, alice) = identity("alice");
     let (bob_key_package, bob) = identity("bob");
     let room = mimi_create_group_app_data("room".into(), alice.clone(), components).unwrap();

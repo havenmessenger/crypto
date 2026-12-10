@@ -1006,7 +1006,9 @@ fn wipe(provider: &OpenMlsRustCrypto) {
     }
 }
 
-fn load_group(state: &GroupState) -> Result<(OpenMlsRustCrypto, MlsGroup), PendingCommitError> {
+pub(crate) fn load_group(
+    state: &GroupState,
+) -> Result<(OpenMlsRustCrypto, MlsGroup), PendingCommitError> {
     let provider = OpenMlsRustCrypto::default();
     *provider.storage().values.write().unwrap() = state.storage_map.iter().cloned().collect();
     let group = MlsGroup::load(provider.storage(), &GroupId::from_slice(&state.group_id))

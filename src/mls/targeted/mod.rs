@@ -22,7 +22,7 @@
 //! the targeted messages of that epoch.
 
 mod hpke;
-mod labels;
+pub(crate) mod labels;
 mod leaf_key;
 pub mod wire;
 

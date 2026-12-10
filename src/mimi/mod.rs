@@ -50,6 +50,8 @@ pub mod app_data;
 #[cfg(feature = "did-webvh")]
 pub(crate) mod didwebvh_rules;
 #[cfg(feature = "mimi-app-data")]
+pub mod frank_verify;
+#[cfg(feature = "mimi-app-data")]
 pub mod franking;
 /// The app data component the `did_webvh` heads record is kept under, under the `did_webvh` code points this process
 /// reads (`None` when it reads none). A reader that compares a component with the heads record's uses this, never a
