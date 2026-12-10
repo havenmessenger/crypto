@@ -5,6 +5,14 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `mimi::franking`: message franking, the sender's half (draft-ietf-mimi-protocol §5.4.1.1).
+  `mimi_encrypt_message_franked` takes the encoded MIMI content and the salt inside it. In a room whose GroupContext
+  names a `franking_agent`, the message carries `HMAC_SHA256(salt, application_data)` as the `frank_aad` Safe AAD
+  item; in any other room it is sent as `encrypt_message` sends it. `new_salt` draws a content salt from the operating
+  system's generator, and `franking_tag` computes the tag. A plain send in a room that names a `franking_agent` is
+  refused, since its receivers discard a message without the tag, and so is a franked send in such a room whose
+  `safe_aad` does not list `frank_aad`, which could not carry it.
+
 - `mimi::app_data::mimi_self_update_bundle`: a commit that renews the committer's own leaf in a MIMI room and changes
   nothing else, as a `MimiCommitBundle` with the `GroupInfo` and ratchet tree after it, so a room's hub that takes a
   Commit only as a `HandshakeBundle` (protocol-07 §5.3) takes it and keeps tracking the room's tree. It covers no
