@@ -9,7 +9,10 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
   for a Basic bundle) advertises the `did_webvh` credential type beside Basic and lists the `did_webvh_heads`
   component in its `app_components`, so a Basic member can be in a room whose members hold `did_webvh` credentials:
   one such a member founded, which requires the type, or one that names the heads record. Its credential stays Basic.
-  A build without `did-webvh` makes the same Basic leaf as before.
+  A build without `did-webvh` makes the same Basic leaf as before. The tests that held a Basic leaf out of such a room
+  (a Basic KeyPackage refused by a member's room, a Basic leaf listing no heads component, a Basic leaf advertising
+  the Basic credential type alone) are reversed on purpose, not weakened: a Basic leaf is now meant to join such a
+  room, and a test adds one to a room a `did_webvh` member founded and has it read the founder's message.
 
 - `mimi::frank_verify`: message franking, the receiver's half (draft-ietf-mimi-protocol §5.4.1.3).
   `mimi_decrypt_message` decrypts a MIMI room's application message and also returns its `frank_aad` item.
