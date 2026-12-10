@@ -154,7 +154,19 @@ fn app_data_leaf(identity: &IdentityBundle) -> anyhow::Result<(CredentialWithKey
 
 /// A Basic app data room leaf's capabilities ([`mimi_app_data_capabilities`]) and leaf extensions: its `app_components`
 /// list ([`super::app_components::basic_leaf_extensions`]).
+///
+/// A build that reads `did_webvh` credentials makes a Basic leaf that can sit in a room whose members hold them: it
+/// supports their credential type, as a room founded by such a member requires and as every leaf must once one is
+/// added (RFC 9420 §7.2), and lists the room's `did_webvh_heads` component, as every leaf of a room naming it must
+/// (mls-extensions §5).
 pub(crate) fn basic_leaf_parts() -> anyhow::Result<LeafParts> {
+    #[cfg(feature = "did-webvh")]
+    if let Some(heads) = super::didwebvh_rules::heads_component() {
+        return Ok((
+            crate::mls::member_leaf::member_capabilities()?,
+            super::app_components::basic_leaf_extensions_listing([heads])?,
+        ));
+    }
     Ok((
         mimi_app_data_capabilities(),
         super::app_components::basic_leaf_extensions()?,

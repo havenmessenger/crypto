@@ -11,8 +11,7 @@ use crate::credential::did_webvh_log::create_member_log;
 use crate::credential::did_webvh_points;
 use crate::credential::didwebvh_controller::DidLog;
 use crate::mimi::app_data::{
-    mimi_add_key_packages, mimi_app_data_capabilities, mimi_create_group_app_data,
-    mimi_generate_identity_app_data,
+    mimi_add_key_packages, mimi_create_group_app_data, mimi_generate_identity_app_data,
 };
 use crate::mls::carrier_binding::{CarrierBinding, CARRIER_BINDING_COMPONENT};
 use crate::reader_seal::derive_reader_keypair;
@@ -71,8 +70,9 @@ fn member_named(label: &str, device: &SigningKey) -> (Vec<u8>, Vec<u8>, DidLog, 
     (bundle, member, log, binding)
 }
 
-/// A bundle without a member leaf writes no member, and its KeyPackages advertise what they always have and carry no
-/// member's extension: their app data dictionary holds the `app_components` list alone, no carrier binding.
+/// A bundle without a member leaf writes no member, and its KeyPackages carry no member's extension: their app data
+/// dictionary holds the `app_components` and `safe_aad` lists alone, no carrier binding. Its credential is Basic, and
+/// it advertises what a member leaf does, the `did_webvh` credential type included, so it can be in a member's room.
 #[test]
 fn a_basic_bundle_builds_a_basic_leaf() {
     let (_, _, bundle) = mimi_generate_identity_app_data("dev1".to_owned(), now()).unwrap();
@@ -98,7 +98,7 @@ fn a_basic_bundle_builds_a_basic_leaf() {
         ],
         "PLANT-MEMBER-LEAF-BASIC: a Basic leaf carries more than its app_components and safe_aad lists"
     );
-    assert_eq!(leaf.capabilities(), &mimi_app_data_capabilities());
+    assert_eq!(leaf.capabilities(), &member_capabilities().unwrap());
     assert_eq!(leaf.credential().credential_type(), CredentialType::Basic);
 }
 
@@ -681,8 +681,7 @@ fn meets(package: &[u8], required: &[u8]) -> bool {
             .all(|t| capabilities.credentials().contains(t))
 }
 
-/// A KeyPackage that meets the member group's required capabilities is one the group adds; a Basic KeyPackage that
-/// does not list `did_webvh` meets neither.
+/// A KeyPackage that meets the member group's required capabilities is one the group adds.
 #[test]
 fn a_key_package_meeting_the_required_capabilities_is_added_to_a_members_group() {
     let required = member_required_capabilities().unwrap();
@@ -704,23 +703,56 @@ fn a_key_package_meeting_the_required_capabilities_is_added_to_a_members_group()
         Vec::new(),
     )
     .expect("the group adds a KeyPackage that meets its required capabilities");
+}
 
+/// A Basic member of a build that reads `did_webvh` credentials can be in a room a `did_webvh` member founded: its
+/// KeyPackage meets the room's required capabilities, the founder adds it, and it joins and reads the founder's
+/// messages. Revert check: advertise the Basic credential type alone and the room refuses the KeyPackage.
+#[test]
+fn a_basic_member_joins_a_room_a_did_webvh_member_founded_and_reads_it() {
+    use crate::mimi::app_data::mimi_commit_app_data_pending;
+    use crate::mimi::{complete_welcome, prepare_welcome_retirement};
+    use crate::mls::groups::{decrypt_message, encrypt_message};
+    use crate::mls::CommitAcceptance;
+
+    let (_, founder, _, _) = member_named("ana", &SigningKey::from_bytes(&[8; 32]));
+    let room = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
     let (_, _, basic) = mimi_generate_identity_app_data("cal".to_owned(), now()).unwrap();
-    let (_, basic_packages) = mimi_add_key_packages(basic, 1, false, now()).unwrap();
+    let (basic, packages) = mimi_add_key_packages(basic, 1, false, now()).unwrap();
     assert!(
-        !meets(&basic_packages[0], &required),
-        "PLANT-REQUIRED-CAPS-DIDWEBVH: a Basic KeyPackage without did_webvh does not meet them"
+        meets(&packages[0], &member_required_capabilities().unwrap()),
+        "PLANT-BASIC-LEAF-DIDWEBVH-TYPE: a Basic KeyPackage meets a member room's required capabilities"
     );
-    assert!(crate::mimi::app_data::mimi_commit_app_data_bundle(
-        state,
-        founder,
-        basic_packages,
+    let mut pending = mimi_commit_app_data_pending(
+        room.clone(),
+        founder.clone(),
+        packages,
         Vec::new(),
         Vec::new(),
         &keep,
         Vec::new(),
     )
-    .is_err());
+    .expect("PLANT-BASIC-LEAF-DIDWEBVH-TYPE: the member's room adds a Basic member");
+    let welcome = pending.welcome().unwrap().to_vec();
+    pending.bind_submission(b"submission").unwrap();
+    let acceptance = CommitAcceptance::new(
+        pending.group_id(),
+        pending.predecessor_epoch(),
+        pending.commit(),
+        b"submission",
+    );
+    let founder_state = pending
+        .confirm(&room, &acceptance)
+        .unwrap()
+        .into_bytes()
+        .to_vec();
+    let prepared =
+        prepare_welcome_retirement(welcome, basic.clone(), Vec::new(), String::new()).unwrap();
+    let (basic_state, _) =
+        complete_welcome(prepared).expect("the Basic member joins the member's room");
+    let (_, sent) = encrypt_message(founder_state, founder, b"hello".to_vec()).unwrap();
+    let (_, plaintext, _) = decrypt_message(basic_state, basic, sent).unwrap();
+    assert_eq!(plaintext, b"hello");
 }
 
 /// At the default code points the encoding asks for a superset of what mimid asks KeyPackages for when it requests key
@@ -853,7 +885,8 @@ fn listed_safe_aad(package: &[u8]) -> Vec<u16> {
 /// A member leaf lists what it supports: `app_components` itself, the `did_webvh_heads` record its credential type
 /// requires, the carrier binding, and the components its application named, with one GREASE value; so a provider holding
 /// a request that requires `did_webvh` to the heads record hands its packages out. A Basic leaf lists the MIMI room
-/// components and the franking components, never the heads record; both list `frank_aad` in their `safe_aad`.
+/// components, the franking components and, as a build that reads `did_webvh` makes it, the heads record, so it can be
+/// in a room that names the record; both list `frank_aad` in their `safe_aad`.
 #[test]
 fn a_member_leaf_lists_the_components_it_supports() {
     use crate::mimi::didwebvh_rules::{heads_component, APP_COMPONENTS};
@@ -906,7 +939,10 @@ fn a_member_leaf_lists_the_components_it_supports() {
         listed_safe_aad(&plain[0]),
         vec![crate::mimi::app_components::FRANK_AAD]
     );
-    assert!(!key_package_names_heads(&plain[0]));
+    assert!(
+        key_package_names_heads(&plain[0]),
+        "PLANT-BASIC-LEAF-HEADS: a Basic leaf of a build that reads did_webvh lists the heads component"
+    );
     assert!(set_member_components(
         mimi_generate_identity_app_data("plain".to_owned(), now())
             .unwrap()

@@ -65,8 +65,15 @@ pub fn leaf_safe_aad() -> anyhow::Result<Vec<u8>> {
 /// ([`leaf_components`] of the MIMI room and franking components alone) and its `safe_aad` list ([`leaf_safe_aad`]), in
 /// its app data dictionary.
 pub fn basic_leaf_extensions() -> anyhow::Result<Extensions<LeafNode>> {
+    basic_leaf_extensions_listing([])
+}
+
+/// [`basic_leaf_extensions`], with `ids` listed too.
+pub(crate) fn basic_leaf_extensions_listing(
+    ids: impl IntoIterator<Item = u16>,
+) -> anyhow::Result<Extensions<LeafNode>> {
     let mut dictionary = AppDataDictionary::new();
-    dictionary.insert(APP_COMPONENTS, encode_component_ids(&leaf_components([]))?);
+    dictionary.insert(APP_COMPONENTS, encode_component_ids(&leaf_components(ids))?);
     dictionary.insert(SAFE_AAD, leaf_safe_aad()?);
     Extensions::from_vec(vec![Extension::AppDataDictionary(
         AppDataDictionaryExtension::new(dictionary),

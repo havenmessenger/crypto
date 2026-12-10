@@ -5,6 +5,12 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- With `did-webvh`, a Basic leaf made for an app data room (`mimi_generate_identity_app_data`, `mimi_add_key_packages`
+  for a Basic bundle) advertises the `did_webvh` credential type beside Basic and lists the `did_webvh_heads`
+  component in its `app_components`, so a Basic member can be in a room whose members hold `did_webvh` credentials:
+  one such a member founded, which requires the type, or one that names the heads record. Its credential stays Basic.
+  A build without `did-webvh` makes the same Basic leaf as before.
+
 - `mimi::frank_verify`: message franking, the receiver's half (draft-ietf-mimi-protocol §5.4.1.3).
   `mimi_decrypt_message` decrypts a MIMI room's application message and also returns its `frank_aad` item.
   `check_frank` checks the hub's frank against the content's salt, `senderUri` and `roomUri` and the fan-out's `Frank`
