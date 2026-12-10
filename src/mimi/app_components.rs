@@ -22,6 +22,19 @@ pub const SAFE_AAD: u16 = 0x0002;
 /// (draft-ietf-mimi-room-policy) and the metadata a room may carry.
 pub const MIMI_ROOM_COMPONENTS: [u16; 6] = [APP_COMPONENTS, 0x0022, 0x0023, 0x0024, 0x0025, 0x0027];
 
+/// The `frank_aad` Safe AAD component (draft-ietf-mimi-protocol §5.4.1, §10.1): the franking tag a sender puts in the
+/// authenticated data of a message in a room whose hub franks.
+pub const FRANK_AAD: u16 = 0x0020;
+
+/// The `franking_agent` GroupContext component (draft-ietf-mimi-protocol §5.4.1, §10.2): the key a room's hub franks
+/// with.
+pub const FRANKING_AGENT: u16 = 0x0021;
+
+/// The franking components a leaf made for a MIMI room supports beside [`MIMI_ROOM_COMPONENTS`]. A room whose hub franks
+/// requires both in its `app_components` and `frank_aad` in its `safe_aad`, and a leaf that does not list them cannot be
+/// in it (mls-extensions §5). Rooms founded here name neither, since they hold no `franking_agent`.
+pub const FRANKING_COMPONENTS: [u16; 2] = [FRANK_AAD, FRANKING_AGENT];
+
 /// The GREASE values (RFC 9420 §13.5) a leaf's `app_components` list may carry, which every reader ignores
 /// (mls-extensions §5.1).
 const GREASE: [u16; 15] = [
@@ -29,20 +42,32 @@ const GREASE: [u16; 15] = [
     0xCACA, 0xDADA, 0xEAEA,
 ];
 
-/// `ids` as a leaf lists them: [`MIMI_ROOM_COMPONENTS`] and `ids`, sorted, each once, then one GREASE value.
+/// `ids` as a leaf lists them: [`MIMI_ROOM_COMPONENTS`], [`FRANKING_COMPONENTS`] and `ids`, sorted, each once, then one
+/// GREASE value.
 pub fn leaf_components(ids: impl IntoIterator<Item = u16>) -> Vec<u16> {
-    let mut listed: Vec<u16> = MIMI_ROOM_COMPONENTS.into_iter().chain(ids).collect();
+    let mut listed: Vec<u16> = MIMI_ROOM_COMPONENTS
+        .into_iter()
+        .chain(FRANKING_COMPONENTS)
+        .chain(ids)
+        .collect();
     listed.sort_unstable();
     listed.dedup();
     listed.push(GREASE[usize::from(rand::random::<u8>()) % GREASE.len()]);
     listed
 }
 
+/// The `safe_aad` value a leaf made for a MIMI room carries: the Safe AAD components it supports, `frank_aad` alone.
+pub fn leaf_safe_aad() -> anyhow::Result<Vec<u8>> {
+    encode_component_ids(&[FRANK_AAD])
+}
+
 /// The leaf extensions a Basic leaf made for an app data room carries: its `app_components` list
-/// ([`leaf_components`] of the MIMI room components alone), in its app data dictionary.
+/// ([`leaf_components`] of the MIMI room and franking components alone) and its `safe_aad` list ([`leaf_safe_aad`]), in
+/// its app data dictionary.
 pub fn basic_leaf_extensions() -> anyhow::Result<Extensions<LeafNode>> {
     let mut dictionary = AppDataDictionary::new();
     dictionary.insert(APP_COMPONENTS, encode_component_ids(&leaf_components([]))?);
+    dictionary.insert(SAFE_AAD, leaf_safe_aad()?);
     Extensions::from_vec(vec![Extension::AppDataDictionary(
         AppDataDictionaryExtension::new(dictionary),
     )])

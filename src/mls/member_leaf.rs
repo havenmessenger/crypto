@@ -129,10 +129,13 @@ pub(crate) mod app_data {
         ))
     }
 
-    /// The leaf extensions an app data room's leaf for `identity` carries, for a member leaf: the carrier bindings, and
-    /// the `app_components` list of what the leaf supports ([`supported_components`]), in its app data dictionary.
+    /// The leaf extensions an app data room's leaf for `identity` carries, for a member leaf: the carrier bindings, the
+    /// `app_components` list of what the leaf supports ([`supported_components`]) and its `safe_aad` list
+    /// ([`crate::mimi::app_components::leaf_safe_aad`]), in its app data dictionary.
     pub fn member_leaf_extensions(member: &MemberLeaf) -> anyhow::Result<Extensions<LeafNode>> {
-        use crate::mimi::app_components::{encode_component_ids, APP_COMPONENTS};
+        use crate::mimi::app_components::{
+            encode_component_ids, leaf_safe_aad, APP_COMPONENTS, SAFE_AAD,
+        };
         let mut dictionary = AppDataDictionary::new();
         dictionary.insert(CARRIER_BINDING_COMPONENT, encode_bindings(&member.bindings));
         #[cfg(test)]
@@ -144,6 +147,7 @@ pub(crate) mod app_data {
                 APP_COMPONENTS,
                 encode_component_ids(&supported_components(member)?)?,
             );
+            dictionary.insert(SAFE_AAD, leaf_safe_aad()?);
         }
         Extensions::from_vec(vec![Extension::AppDataDictionary(
             AppDataDictionaryExtension::new(dictionary),

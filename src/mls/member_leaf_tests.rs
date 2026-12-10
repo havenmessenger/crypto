@@ -92,8 +92,11 @@ fn a_basic_bundle_builds_a_basic_leaf() {
         .unwrap_or_default();
     assert_eq!(
         held,
-        [crate::mimi::app_components::APP_COMPONENTS],
-        "PLANT-MEMBER-LEAF-BASIC: a Basic leaf carries more than its app_components list"
+        [
+            crate::mimi::app_components::APP_COMPONENTS,
+            crate::mimi::app_components::SAFE_AAD
+        ],
+        "PLANT-MEMBER-LEAF-BASIC: a Basic leaf carries more than its app_components and safe_aad lists"
     );
     assert_eq!(leaf.capabilities(), &mimi_app_data_capabilities());
     assert_eq!(leaf.credential().credential_type(), CredentialType::Basic);
@@ -832,10 +835,25 @@ fn listed_components(package: &[u8]) -> Vec<u16> {
         .unwrap_or_default()
 }
 
+fn listed_safe_aad(package: &[u8]) -> Vec<u16> {
+    use crate::mimi::app_components::{component_ids, SAFE_AAD};
+    key_package(package)
+        .leaf_node()
+        .extensions()
+        .app_data_dictionary()
+        .and_then(|dictionary| {
+            dictionary
+                .dictionary()
+                .get(&SAFE_AAD)
+                .and_then(component_ids)
+        })
+        .unwrap_or_default()
+}
+
 /// A member leaf lists what it supports: `app_components` itself, the `did_webvh_heads` record its credential type
 /// requires, the carrier binding, and the components its application named, with one GREASE value; so a provider holding
 /// a request that requires `did_webvh` to the heads record hands its packages out. A Basic leaf lists the MIMI room
-/// components, never the heads record.
+/// components and the franking components, never the heads record; both list `frank_aad` in their `safe_aad`.
 #[test]
 fn a_member_leaf_lists_the_components_it_supports() {
     use crate::mimi::didwebvh_rules::{heads_component, APP_COMPONENTS};
@@ -848,10 +866,17 @@ fn a_member_leaf_lists_the_components_it_supports() {
     );
     let (_, added) = mimi_add_key_packages(member, 1, false, now()).unwrap();
     let listed = listed_components(&added[0]);
+    assert_eq!(
+        listed_safe_aad(&added[0]),
+        vec![crate::mimi::app_components::FRANK_AAD],
+        "PLANT-MEMBER-SAFE-AAD-UNLISTED: the member leaf does not list frank_aad in its safe_aad"
+    );
     for id in [
         APP_COMPONENTS,
         heads_component().unwrap(),
         CARRIER_BINDING_COMPONENT,
+        crate::mimi::app_components::FRANK_AAD,
+        crate::mimi::app_components::FRANKING_AGENT,
         0x0022,
         0x0024,
     ] {
@@ -873,8 +898,13 @@ fn a_member_leaf_lists_the_components_it_supports() {
     assert!(
         crate::mimi::app_components::MIMI_ROOM_COMPONENTS
             .iter()
+            .chain(&crate::mimi::app_components::FRANKING_COMPONENTS)
             .all(|id| plain_listed.contains(id)),
         "{plain_listed:04x?}"
+    );
+    assert_eq!(
+        listed_safe_aad(&plain[0]),
+        vec![crate::mimi::app_components::FRANK_AAD]
     );
     assert!(!key_package_names_heads(&plain[0]));
     assert!(set_member_components(

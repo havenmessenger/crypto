@@ -20,7 +20,8 @@ const BASE_POLICY: u16 = 0x0027;
 
 /// What a strict reader refuses in a room whose GroupContext holds `context` and whose leaves hold `leaves`, or `None`
 /// when it takes the room: a component held but not named in `app_components` (the GroupContext is invalid), or a leaf
-/// that does not list a component the room names (it cannot be in the room). GREASE and `safe_aad` are ignored.
+/// that does not list a component the room names in its `app_components` or its `safe_aad` (it cannot be in the room).
+/// GREASE is ignored, and so is `safe_aad` as an entry of an `app_components` list.
 fn refusal(
     context: Option<&AppDataDictionary>,
     leaves: &[Option<&AppDataDictionary>],
@@ -32,6 +33,21 @@ fn refusal(
         Some(value) => component_ids(value)?,
         None => Vec::new(),
     };
+    let required_safe_aad = match context.get(&SAFE_AAD) {
+        Some(value) => component_ids(value)?,
+        None => Vec::new(),
+    };
+    for (index, leaf) in leaves.iter().enumerate() {
+        let listed = leaf
+            .and_then(|leaf| leaf.get(&SAFE_AAD))
+            .and_then(component_ids)
+            .unwrap_or_default();
+        if let Some(missing) = required_safe_aad.iter().find(|id| !listed.contains(id)) {
+            return Some(format!(
+                "leaf {index} does not list {missing:#06x} in its safe_aad"
+            ));
+        }
+    }
     for entry in context.entries() {
         let id = entry.id();
         if id != APP_COMPONENTS && id != SAFE_AAD && !required.contains(&id) {
@@ -165,8 +181,8 @@ fn a_founded_room_names_what_it_holds_and_what_it_was_given() {
     assert!(room_components(&[(APP_COMPONENTS, vec![3, 0, 1, 2])]).is_err());
 }
 
-/// A Basic leaf made for an app data room lists the MIMI room components, `app_components` among them, and one GREASE
-/// value; whatever the application names beside them, each once.
+/// A Basic leaf made for an app data room lists the MIMI room components, `app_components` among them, the franking
+/// components and one GREASE value; whatever the application names beside them, each once.
 #[test]
 fn a_leaf_lists_the_mimi_room_components_and_one_grease_value() {
     let listed = leaf_components([0x0030, LIST]);
@@ -175,6 +191,8 @@ fn a_leaf_lists_the_mimi_room_components_and_one_grease_value() {
         named,
         [
             APP_COMPONENTS,
+            FRANK_AAD,
+            FRANKING_AGENT,
             LIST,
             0x0023,
             OPERATIONAL,
@@ -184,6 +202,61 @@ fn a_leaf_lists_the_mimi_room_components_and_one_grease_value() {
         ]
     );
     assert_eq!(grease & 0x0F0F, 0x0A0A, "{grease:#06x} is a GREASE value");
+}
+
+/// The GroupContext of a room whose hub franks, as a MIMI hub founds one (draft-ietf-mimi-protocol §5.4.1): it names
+/// `frank_aad` and `franking_agent` in its `app_components`, holds the hub's `franking_agent`, and lists `frank_aad` in
+/// its `safe_aad`.
+fn franked_room() -> AppDataDictionary {
+    let named = |ids: &[u16]| encode_component_ids(ids).unwrap();
+    dictionary(&[
+        (
+            APP_COMPONENTS,
+            named(&[FRANK_AAD, FRANKING_AGENT, LIST, ROLES, BASE_POLICY]),
+        ),
+        (SAFE_AAD, named(&[FRANK_AAD])),
+        (FRANKING_AGENT, b"hub key and credential".to_vec()),
+        (LIST, b"l".to_vec()),
+        (ROLES, b"r".to_vec()),
+        (BASE_POLICY, b"p".to_vec()),
+    ])
+}
+
+/// A Basic leaf made here can be in a room whose hub franks: it lists both franking components and lists `frank_aad` in
+/// its `safe_aad`. The checker refuses a leaf without either. Revert checks: leave the franking components out of
+/// [`leaf_components`], or the `safe_aad` entry out of [`basic_leaf_extensions`], and the leaf is refused.
+#[test]
+fn a_leaf_made_here_can_be_in_a_room_whose_hub_franks() {
+    let room = franked_room();
+    let extensions = basic_leaf_extensions().unwrap();
+    let leaf = extensions.app_data_dictionary().unwrap().dictionary();
+    let refused = refusal(Some(&room), &[Some(leaf)]);
+    assert!(
+        refused
+            .as_deref()
+            .is_none_or(|why| !why.contains("safe_aad")),
+        "PLANT-LEAF-SAFE-AAD-UNLISTED: {refused:?}"
+    );
+    assert_eq!(refused, None, "PLANT-LEAF-FRANKING-UNLISTED: {refused:?}");
+
+    let named = |ids: &[u16]| encode_component_ids(ids).unwrap();
+    let without_franking = dictionary(&[
+        (
+            APP_COMPONENTS,
+            named(&[APP_COMPONENTS, LIST, ROLES, BASE_POLICY]),
+        ),
+        (SAFE_AAD, named(&[FRANK_AAD])),
+    ]);
+    assert!(refusal(Some(&room), &[Some(&without_franking)])
+        .unwrap()
+        .contains("0x0020"));
+    let without_safe_aad = dictionary(&[(
+        APP_COMPONENTS,
+        named(&[FRANK_AAD, FRANKING_AGENT, LIST, ROLES, BASE_POLICY]),
+    )]);
+    assert!(refusal(Some(&room), &[Some(&without_safe_aad)])
+        .unwrap()
+        .contains("safe_aad"));
 }
 
 /// A room founded from its hub's answer, the creator adding its participant list, is one a strict reader takes: the
