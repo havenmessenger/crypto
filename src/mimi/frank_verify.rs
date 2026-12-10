@@ -124,6 +124,8 @@ pub(crate) struct FrankingAgentData {
 
 /// `struct { uint8 server_frank[32]; CipherSuite franking_signature_ciphersuite; opaque
 /// franking_integrity_signature<V>; } Frank;` (§5.4), as a hub's fan-out carries it.
+// The fields keep the draft's names, `server_frank` among them.
+#[allow(clippy::struct_field_names)]
 #[derive(Debug, Clone, PartialEq, Eq, TlsSerialize, TlsDeserialize, TlsSize)]
 pub(crate) struct Frank {
     pub(crate) server_frank: [u8; 32],

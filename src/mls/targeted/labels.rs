@@ -56,7 +56,7 @@ pub(super) fn sign_with_label(
 }
 
 /// `VerifyWithLabel(public_key, label, content, signature)`.
-pub(crate) fn verify_with_label(
+pub fn verify_with_label(
     crypto: &impl OpenMlsCrypto,
     scheme: SignatureScheme,
     public_key: &[u8],

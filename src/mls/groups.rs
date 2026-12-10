@@ -487,19 +487,22 @@ pub(crate) fn decrypt_with_data(
     Ok((state, content, sender, authenticated_data))
 }
 
+/// (newGroupState, plaintext, sender, authenticatedData, inspected), as [`decrypt_inspected`] returns them.
+pub(crate) type DecryptedInspected<T> = (
+    Vec<u8>,
+    Vec<u8>,
+    crate::mls::AuthenticatedSender,
+    Vec<u8>,
+    T,
+);
+
 /// [`decrypt_with_data`], also returning what `inspect` reads from the processed message before its content is taken:
 /// (newGroupState, plaintext, sender, authenticatedData, inspected).
 pub(crate) fn decrypt_inspected<T>(
     group_state_bytes: Vec<u8>,
     ciphertext_bytes: Vec<u8>,
     inspect: impl FnOnce(&ProcessedMessage) -> T,
-) -> anyhow::Result<(
-    Vec<u8>,
-    Vec<u8>,
-    crate::mls::AuthenticatedSender,
-    Vec<u8>,
-    T,
-)> {
+) -> anyhow::Result<DecryptedInspected<T>> {
     let group_state_bytes = Zeroizing::new(group_state_bytes);
     let mut state: GroupState = serde_json::from_slice(&group_state_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid group state: {:?}", e))?;

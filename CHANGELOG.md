@@ -5,6 +5,15 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `mimi::frank_verify`: message franking, the receiver's half (draft-ietf-mimi-protocol §5.4.1.3).
+  `mimi_decrypt_message` decrypts a MIMI room's application message and also returns its `frank_aad` item.
+  `check_frank` checks the hub's frank against the content's salt, `senderUri` and `roomUri` and the fan-out's `Frank`
+  and acceptance time, in the draft's order: the room's `franking_agent` names the room's hub, the frank's ciphersuite
+  is the group's, the hub's signature over `FrankingIntegrityTBS` verifies, the tag is the message's, and the content
+  names the member the message is from and the room it came through. It returns the frank to store with the message,
+  `Unfranked` for a room whose hub does not frank, or `Unverified` with the reason. A message whose frank fails, or
+  that lacks one where the hub franks, is kept and reported unverified; the draft has a receiver discard it.
+
 - `mimi::franking`: message franking, the sender's half (draft-ietf-mimi-protocol §5.4.1.1).
   `mimi_encrypt_message_franked` takes the encoded MIMI content and the salt inside it. In a room whose GroupContext
   names a `franking_agent`, the message carries `HMAC_SHA256(salt, application_data)` as the `frank_aad` Safe AAD
