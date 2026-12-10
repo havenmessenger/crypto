@@ -1,5 +1,5 @@
 use super::*;
-use crate::mimi::app_components::{encode_component_ids, APP_COMPONENTS};
+use crate::mimi::app_components::{encode_component_ids, APP_COMPONENTS, SAFE_AAD};
 use crate::mimi::franking::tests::{
     franking_room, hex, hub_agent, room_with_bob, CONTENT, HUB_FRANKING_SEED,
 };
@@ -327,4 +327,34 @@ fn a_room_whose_hub_does_not_frank_is_unfranked() {
         room_uri: ROOM.into(),
     };
     assert_eq!(outcome(&received, &frank), FrankOutcome::Unfranked);
+}
+
+/// A room whose `safe_aad` lists `frank_aad` expects a tag on every message even when it names no franking agent, and a
+/// receiver that keys "franked" off that list discards a message without one. Such a message is unverified here, never
+/// shown as clean. Revert check: key "a frank is expected" off the franking agent alone and it reads as unfranked.
+#[test]
+fn a_room_whose_safe_aad_lists_frank_aad_finds_an_unfranked_message_unverified() {
+    let components = vec![
+        (APP_COMPONENTS, encode_component_ids(&[FRANK_AAD]).unwrap()),
+        (SAFE_AAD, encode_component_ids(&[FRANK_AAD]).unwrap()),
+    ];
+    let (alice_state, alice, bob_state, _) = room_with_bob(components);
+    let (_, ciphertext) = encrypt_message(alice_state, alice, CONTENT.to_vec()).unwrap();
+    let received = mimi_decrypt_message(bob_state, ciphertext).unwrap();
+    assert_eq!(received.frank_aad, None);
+    let frank = ReceivedFrank {
+        frank_aad: None,
+        application_data: received.application_data.clone(),
+        salt: [0; SALT_BYTES],
+        content_sender_uri: None,
+        content_room_uri: None,
+        frank: None,
+        accepted_timestamp: 0,
+        room_uri: ROOM.into(),
+    };
+    unverified(
+        outcome(&received, &frank),
+        "PLANT-VERIFY-SAFE-AAD-LISTED",
+        "safe_aad lists frank_aad",
+    );
 }

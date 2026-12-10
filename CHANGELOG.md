@@ -12,7 +12,14 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
   is the group's, the hub's signature over `FrankingIntegrityTBS` verifies, the tag is the message's, and the content
   names the member the message is from and the room it came through. It returns the frank to store with the message,
   `Unfranked` for a room whose hub does not frank, or `Unverified` with the reason. A message whose frank fails, or
-  that lacks one where the hub franks, is kept and reported unverified; the draft has a receiver discard it.
+  that lacks one where the room expects one, is kept and reported unverified; the draft has a receiver discard it. A
+  room expects a frank when its GroupContext names a `franking_agent` or its `safe_aad` lists `frank_aad`.
+
+- `mimi::app_data::MimiCommitBundle::group_info` carries no ratchet tree extension. The tree travels beside it in
+  `ratchet_tree`, as draft-ietf-mimi-protocol's `HandshakeBundle` sends it, and a hub that takes the pair refuses a
+  `GroupInfo` that carries the tree as well. The `GroupInfo` is exported from the group after the commit, as the
+  committer's own state exports it once the commit is installed. A Welcome still carries the tree inside its
+  `GroupInfo`, and beside it as before.
 
 - `mimi::franking`: message franking, the sender's half (draft-ietf-mimi-protocol §5.4.1.1).
   `mimi_encrypt_message_franked` takes the encoded MIMI content and the salt inside it. In a room whose GroupContext

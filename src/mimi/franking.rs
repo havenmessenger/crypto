@@ -55,7 +55,7 @@ pub(crate) fn room_franks(group: &MlsGroup) -> bool {
 
 /// Whether `group`'s `safe_aad` list names `frank_aad`. openmls frames a message's Safe AAD only in a group whose
 /// GroupContext holds `safe_aad`, and drops staged items otherwise, so a tag is sent only where this holds.
-fn frank_aad_listed(group: &MlsGroup) -> bool {
+pub(crate) fn frank_aad_listed(group: &MlsGroup) -> bool {
     group
         .extensions()
         .app_data_dictionary()

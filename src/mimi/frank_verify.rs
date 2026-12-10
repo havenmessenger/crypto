@@ -12,7 +12,10 @@
 //! from and the room it came through. A receiver cannot check `server_frank` itself: that needs the hub's secret key,
 //! which only the hub holds, when it validates an abuse report.
 //!
-//! A frank that fails a check, or a frank missing where the room's hub franks, does not lose the message. The result
+//! A room expects a frank when its GroupContext names a `franking_agent` or its `safe_aad` lists `frank_aad`: a receiver
+//! that keys "franked" off either finds a message without one in such a room unverified, never unfranked.
+//!
+//! A frank that fails a check, or a frank missing where the room expects one, does not lose the message. The result
 //! is [`FrankOutcome::Unverified`] with the reason, and the application keeps the message, shows it as unverified, and
 //! logs the reason. The draft has a receiver discard such a message; keeping it is a deliberate difference, so a hub
 //! fault or a misbehaving peer costs a mark on a message rather than the message.
@@ -23,7 +26,9 @@ use openmls_traits::OpenMlsProvider as _;
 use tls_codec::{Deserialize as _, Serialize as _, TlsDeserialize, TlsSerialize, TlsSize, VLBytes};
 
 use super::app_components::{FRANKING_AGENT, FRANK_AAD};
-use super::franking::{franking_tag, room_franks, FRANKING_TAG_BYTES, SALT_BYTES};
+use super::franking::{
+    frank_aad_listed, franking_tag, room_franks, FRANKING_TAG_BYTES, SALT_BYTES,
+};
 use crate::mls::{AuthenticatedSender, GroupState};
 
 /// The label the hub signs `FrankingIntegrityTBS` under (§5.4.1.2), `SignWithLabel` adding its `"MLS 1.0 "` prefix.
@@ -190,6 +195,20 @@ pub fn check_frank(
     })
 }
 
+/// Why `group` expects a frank on every message, or `None` when it lets a message go unfranked. A room whose hub
+/// franks names a `franking_agent`; a room whose `safe_aad` lists `frank_aad` expects a tag on every message even when
+/// it names none, and a receiver that keys "franked" off that list discards a message without one, so such a message is
+/// not shown as clean here either.
+fn expected_frank(group: &MlsGroup) -> Option<&'static str> {
+    if room_franks(group) {
+        Some("the room's hub franks its messages and this one has no frank")
+    } else if frank_aad_listed(group) {
+        Some("the room's safe_aad lists frank_aad and this message has no frank")
+    } else {
+        None
+    }
+}
+
 /// The checks of §5.4.1.3, in order: `Ok(None)` for a message the room lets go unfranked, `Ok(Some(_))` for a frank
 /// that verified, `Err` with the reason otherwise.
 fn verify(
@@ -210,10 +229,7 @@ fn verify(
         })
         .transpose()?;
     let (tag, frank) = match (tag, received.frank.as_deref()) {
-        (None, None) if room_franks(group) => {
-            return Err("the room's hub franks its messages and this one has no frank".into());
-        }
-        (None, None) => return Ok(None),
+        (None, None) => return expected_frank(group).map_or(Ok(None), |why| Err(why.into())),
         (Some(_), None) => {
             return Err("the message has a franking tag but the hub sent no frank".into());
         }
