@@ -311,13 +311,13 @@ pub(crate) fn encrypt_with(
     )
 }
 
-/// [`encrypt_message`], with `stage` given the loaded group and the message before it is encrypted, to set what the
+/// [`encrypt_message`], with `prepare` given the loaded group and the message before it is encrypted, to set what the
 /// message's framing carries.
 pub(crate) fn encrypt_staged(
     group_state_bytes: Vec<u8>,
     bundle_bytes: Vec<u8>,
     message_bytes: Vec<u8>,
-    stage: impl FnOnce(&mut MlsGroup, &[u8]) -> anyhow::Result<()>,
+    prepare: impl FnOnce(&mut MlsGroup, &[u8]) -> anyhow::Result<()>,
 ) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
     // Wrap both owned secret-bearing inputs on entry (see
     // regenerate_key_package's comment). message_bytes is the application plaintext being
@@ -340,7 +340,7 @@ pub(crate) fn encrypt_staged(
         &state.group_id,
         &bundle_bytes,
         &message_bytes,
-        stage,
+        prepare,
     )?;
 
     // Export updated storage
@@ -395,14 +395,14 @@ fn stage_authenticated_data(group: &mut MlsGroup, authenticated_data: &[u8]) -> 
     Ok(())
 }
 
-/// [`encrypt_in`], with `stage` given the loaded group and the message before it is encrypted, to set what the
+/// [`encrypt_in`], with `prepare` given the loaded group and the message before it is encrypted, to set what the
 /// message's framing carries. What it sets is cleared after the message.
 pub(crate) fn encrypt_in_staged(
     provider: &OpenMlsRustCrypto,
     group_id: &[u8],
     bundle_bytes: &[u8],
     message: &[u8],
-    stage: impl FnOnce(&mut MlsGroup, &[u8]) -> anyhow::Result<()>,
+    prepare: impl FnOnce(&mut MlsGroup, &[u8]) -> anyhow::Result<()>,
 ) -> anyhow::Result<Vec<u8>> {
     let mut identity: IdentityBundle = serde_json::from_slice(bundle_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {:?}", e))?;
@@ -417,7 +417,7 @@ pub(crate) fn encrypt_in_staged(
         .map_err(|e| anyhow::anyhow!("Error loading group: {:?}", e))?
         .ok_or_else(|| anyhow::anyhow!("Group not found in storage"))?;
 
-    stage(&mut group, message)?;
+    prepare(&mut group, message)?;
     #[cfg(not(feature = "virtual-clients"))]
     let message = group
         .create_message(provider, &signer, message)
