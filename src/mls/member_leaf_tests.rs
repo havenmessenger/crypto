@@ -17,7 +17,7 @@ use crate::mls::carrier_binding::{CarrierBinding, CARRIER_BINDING_COMPONENT};
 use crate::reader_seal::derive_reader_keypair;
 
 /// Now, as KeyPackage validation reads its lifetime against the system clock.
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     i64::try_from(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -50,7 +50,10 @@ fn member(device: &SigningKey) -> (Vec<u8>, Vec<u8>, DidLog, CarrierBinding) {
 }
 
 /// [`member`], under `label`.
-fn member_named(label: &str, device: &SigningKey) -> (Vec<u8>, Vec<u8>, DidLog, CarrierBinding) {
+pub(crate) fn member_named(
+    label: &str,
+    device: &SigningKey,
+) -> (Vec<u8>, Vec<u8>, DidLog, CarrierBinding) {
     let (_, _, bundle) = mimi_generate_identity_app_data(label.to_owned(), now()).unwrap();
     let leaf_key: [u8; 32] = public_key(&bundle).try_into().unwrap();
     let holder = derive_reader_keypair(&[5; 32], b"member leaf test holder").unwrap();

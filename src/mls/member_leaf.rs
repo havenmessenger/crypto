@@ -454,4 +454,4 @@ pub use app_data::{
 
 #[cfg(all(test, feature = "did-webvh"))]
 #[path = "member_leaf_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -1181,3 +1181,66 @@ fn a_self_update_renews_the_committers_leaf_and_carries_what_the_hub_takes() {
         "it changes no component"
     );
 }
+
+/// `app_components` is resolved by the crate, never by the caller's resolver, exactly as the room's hub resolves it
+/// (mimi-core's `resolve_component`, case for case its test `app_components_takes_its_last_update_whole`): the last
+/// update in the Commit is the new value whole, a remove alone deletes the entry, and an update that does not decode as
+/// a list of component IDs is refused. A remove together with an update is refused, as for every component. Revert
+/// check: hand `app_components` to the caller's resolver and the first case reaches the panicking resolver.
+#[test]
+fn app_components_resolves_as_the_rooms_hub_resolves_it() {
+    use crate::mimi::app_components::{encode_component_ids, APP_COMPONENTS};
+    let never = |_: u16, _: Option<&[u8]>, _: &[Change<'_>]| -> anyhow::Result<Option<Vec<u8>>> {
+        panic!("the caller's resolver is not asked about app_components")
+    };
+    let before = encode_component_ids(&[0x0022]).unwrap();
+    let first = encode_component_ids(&[0x0022, 0x0023]).unwrap();
+    let last = encode_component_ids(&[0x0022, 0x0023, 0x0027]).unwrap();
+    assert_eq!(
+        resolve_component(
+            APP_COMPONENTS,
+            Some(&before),
+            &[Change::Update(&first), Change::Update(&last)],
+            &never,
+        )
+        .unwrap(),
+        Some(last.clone()),
+        "PLANT-APP-COMPONENTS-WHOLE"
+    );
+    assert_eq!(
+        resolve_component(APP_COMPONENTS, Some(&before), &[Change::Remove], &never).unwrap(),
+        None
+    );
+    assert!(
+        resolve_component(
+            APP_COMPONENTS,
+            Some(&before),
+            &[Change::Update(&[0x05, 0x00])],
+            &never,
+        )
+        .is_err(),
+        "PLANT-APP-COMPONENTS-DECODE"
+    );
+    assert!(resolve_component(
+        APP_COMPONENTS,
+        Some(&before),
+        &[Change::Update(&[0x05, 0x00]), Change::Update(&last)],
+        &never,
+    )
+    .is_err());
+    let room = mimi_create_group_app_data("room".into(), identity("alice").1, Vec::new()).unwrap();
+    let opened = open_group(room, identity("alice").1).unwrap();
+    let updater = opened.group.app_data_dictionary_updater();
+    assert!(resolve_changes(
+        updater,
+        &[
+            (
+                APP_COMPONENTS,
+                AppDataUpdateOperation::Update(last.clone().into())
+            ),
+            (APP_COMPONENTS, AppDataUpdateOperation::Remove),
+        ],
+        &never,
+    )
+    .is_err());
+}

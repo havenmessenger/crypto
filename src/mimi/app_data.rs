@@ -66,18 +66,7 @@ fn resolve_changes(
             !removal || changes.len() == 1,
             "component {component} is both removed and changed in one commit"
         );
-        // The did_webvh_heads record is resolved by its own rule, never by the caller's.
-        #[cfg(feature = "did-webvh")]
-        let after = if Some(*component) == super::didwebvh_rules::heads_component() {
-            Some(super::didwebvh_rules::resolve_heads(
-                updater.old_value(*component),
-                changes,
-            )?)
-        } else {
-            resolve(*component, updater.old_value(*component), changes)?
-        };
-        #[cfg(not(feature = "did-webvh"))]
-        let after = resolve(*component, updater.old_value(*component), changes)?;
+        let after = resolve_component(*component, updater.old_value(*component), changes, resolve)?;
         anyhow::ensure!(
             removal == after.is_none(),
             "component {component} resolved to {} after {}",
@@ -97,6 +86,44 @@ fn resolve_changes(
         }
     }
     Ok(updater.changes())
+}
+
+/// The value `component` has after a Commit's `changes` to it, given its value `before`. `app_components` and, with
+/// `did-webvh`, the `did_webvh_heads` record are resolved by their own rules, which every member and the room's hub
+/// apply alike; every other component by the caller's `resolve`.
+fn resolve_component(
+    component: u16,
+    before: Option<&[u8]>,
+    changes: &[Change<'_>],
+    resolve: Resolve<'_>,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    if component == super::app_components::APP_COMPONENTS {
+        return resolve_app_components(changes);
+    }
+    #[cfg(feature = "did-webvh")]
+    if Some(component) == super::didwebvh_rules::heads_component() {
+        return Ok(Some(super::didwebvh_rules::resolve_heads(before, changes)?));
+    }
+    resolve(component, before, changes)
+}
+
+/// `app_components` after a Commit's `changes` to it (mls-extensions-11 §5.1): an update carries the complete new list
+/// and the last one in the Commit wins, a remove deletes the entry, and an update that does not decode as a list of
+/// component IDs is refused. A removal that is not the component's only change is refused before this is reached.
+fn resolve_app_components(changes: &[Change<'_>]) -> anyhow::Result<Option<Vec<u8>>> {
+    anyhow::ensure!(!changes.is_empty(), "app_components has no change");
+    for change in changes {
+        if let Change::Update(value) = change {
+            anyhow::ensure!(
+                super::app_components::component_ids(value).is_some(),
+                "an app_components update does not decode as a list of component IDs"
+            );
+        }
+    }
+    Ok(match changes.last() {
+        Some(Change::Update(value)) => Some(value.to_vec()),
+        _ => None,
+    })
 }
 
 /// What a leaf of a MIMI room advertises: the generation suite only (INV-MLS-002), the app data dictionary, the
@@ -152,6 +179,12 @@ fn app_data_leaf(identity: &IdentityBundle) -> anyhow::Result<(CredentialWithKey
     }
 }
 
+#[cfg(all(test, feature = "did-webvh"))]
+thread_local! {
+    /// Set by a test to build Basic leaves as they were built before they listed the `did_webvh_heads` component.
+    pub(crate) static BASIC_LEAVES_BEFORE_HEADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A Basic app data room leaf's capabilities ([`mimi_app_data_capabilities`]) and leaf extensions: its `app_components`
 /// list ([`super::app_components::basic_leaf_extensions`]).
 ///
@@ -160,8 +193,12 @@ fn app_data_leaf(identity: &IdentityBundle) -> anyhow::Result<(CredentialWithKey
 /// added (RFC 9420 §7.2), and lists the room's `did_webvh_heads` component, as every leaf of a room naming it must
 /// (mls-extensions §5).
 pub(crate) fn basic_leaf_parts() -> anyhow::Result<LeafParts> {
+    #[cfg(all(test, feature = "did-webvh"))]
+    let before_heads = BASIC_LEAVES_BEFORE_HEADS.with(std::cell::Cell::get);
+    #[cfg(all(not(test), feature = "did-webvh"))]
+    let before_heads = false;
     #[cfg(feature = "did-webvh")]
-    if let Some(heads) = super::didwebvh_rules::heads_component() {
+    if let Some(heads) = super::didwebvh_rules::heads_component().filter(|_| !before_heads) {
         return Ok((
             crate::mls::member_leaf::member_capabilities()?,
             super::app_components::basic_leaf_extensions_listing([heads])?,
@@ -690,9 +727,62 @@ fn with_heads_update(
     if let Some(update) = super::didwebvh_rules::heads_update(opened.group.extensions(), leaves)
         .map_err(|why| anyhow::anyhow!(why))?
     {
+        if !super::didwebvh_rules::names_heads(opened.group.extensions()) {
+            updates.push(naming_heads(opened, &members, adds, heads)?);
+        }
         updates.push((heads, update));
     }
     Ok(updates)
+}
+
+/// The AppDataUpdate that names the `did_webvh_heads` record in the `app_components` of a room that does not name it
+/// yet, which the Commit that first holds a record carries beside it: the complete new list, the room's list with the
+/// record added (mls-extensions-11 §5.1). Every leaf of the tree after the Commit must list the record (mls-extensions
+/// §5); a leaf made before Basic leaves listed it refuses the Commit here, naming the leaf, before the room's hub would.
+#[cfg(feature = "did-webvh")]
+fn naming_heads(
+    opened: &crate::mls::pending::OpenedGroup,
+    members: &[Member],
+    adds: &[KeyPackage],
+    heads: u16,
+) -> anyhow::Result<(u16, Vec<u8>)> {
+    use crate::mls::member_leaf::leaf_names_heads;
+    for member in members {
+        let listed = opened
+            .group
+            .public_group()
+            .leaf(member.index)
+            .is_some_and(leaf_names_heads);
+        anyhow::ensure!(
+            listed,
+            "the leaf at index {} does not list the did_webvh_heads component {heads:#06x}; its member must renew it \
+             before the room can name the record",
+            member.index.u32()
+        );
+    }
+    anyhow::ensure!(
+        adds.iter()
+            .all(|key_package| leaf_names_heads(key_package.leaf_node())),
+        "an added KeyPackage does not list the did_webvh_heads component {heads:#06x}"
+    );
+    let mut ids = opened
+        .group
+        .extensions()
+        .app_data_dictionary()
+        .and_then(|dictionary| {
+            dictionary
+                .dictionary()
+                .get(&super::app_components::APP_COMPONENTS)
+                .and_then(super::app_components::component_ids)
+        })
+        .unwrap_or_default();
+    ids.push(heads);
+    ids.sort_unstable();
+    ids.dedup();
+    Ok((
+        super::app_components::APP_COMPONENTS,
+        super::app_components::encode_component_ids(&ids)?,
+    ))
 }
 
 /// Leave a MIMI room: a Remove of this member's own leaf and an AppDataUpdate for each `(component, update)`, the
@@ -969,3 +1059,7 @@ pub fn mimi_app_data_value(
 #[cfg(test)]
 #[path = "app_data_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "did-webvh"))]
+#[path = "heads_naming_tests.rs"]
+mod heads_naming_tests;
