@@ -303,6 +303,22 @@ pub(crate) fn encrypt_with(
     message_bytes: Vec<u8>,
     authenticated_data: &[u8],
 ) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
+    encrypt_staged(
+        group_state_bytes,
+        bundle_bytes,
+        message_bytes,
+        |group, _| stage_authenticated_data(group, authenticated_data),
+    )
+}
+
+/// [`encrypt_message`], with `stage` given the loaded group and the message before it is encrypted, to set what the
+/// message's framing carries.
+pub(crate) fn encrypt_staged(
+    group_state_bytes: Vec<u8>,
+    bundle_bytes: Vec<u8>,
+    message_bytes: Vec<u8>,
+    stage: impl FnOnce(&mut MlsGroup, &[u8]) -> anyhow::Result<()>,
+) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
     // Wrap both owned secret-bearing inputs on entry (see
     // regenerate_key_package's comment). message_bytes is the application plaintext being
     // encrypted, not MLS key material.
@@ -319,12 +335,12 @@ pub(crate) fn encrypt_with(
         *values = mem::take(&mut state.storage_map).into_iter().collect();
     }
 
-    let ciphertext = encrypt_in_with(
+    let ciphertext = encrypt_in_staged(
         &provider,
         &state.group_id,
         &bundle_bytes,
         &message_bytes,
-        authenticated_data,
+        stage,
     )?;
 
     // Export updated storage
@@ -362,6 +378,32 @@ pub(crate) fn encrypt_in_with(
     message: &[u8],
     authenticated_data: &[u8],
 ) -> anyhow::Result<Vec<u8>> {
+    encrypt_in_staged(provider, group_id, bundle_bytes, message, |group, _| {
+        stage_authenticated_data(group, authenticated_data)
+    })
+}
+
+/// What a message sent without a franking tag carries: `authenticated_data`, if any. Refused in a room whose hub
+/// franks, where receivers discard a message without the tag.
+fn stage_authenticated_data(group: &mut MlsGroup, authenticated_data: &[u8]) -> anyhow::Result<()> {
+    #[cfg(feature = "mimi-app-data")]
+    crate::mimi::franking::refuse_unfranked(group)?;
+    if !authenticated_data.is_empty() {
+        crate::mls::authenticated_data::check_outgoing(group, authenticated_data)?;
+        group.set_aad(authenticated_data.to_vec());
+    }
+    Ok(())
+}
+
+/// [`encrypt_in`], with `stage` given the loaded group and the message before it is encrypted, to set what the
+/// message's framing carries. What it sets is cleared after the message.
+pub(crate) fn encrypt_in_staged(
+    provider: &OpenMlsRustCrypto,
+    group_id: &[u8],
+    bundle_bytes: &[u8],
+    message: &[u8],
+    stage: impl FnOnce(&mut MlsGroup, &[u8]) -> anyhow::Result<()>,
+) -> anyhow::Result<Vec<u8>> {
     let mut identity: IdentityBundle = serde_json::from_slice(bundle_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {:?}", e))?;
 
@@ -375,10 +417,7 @@ pub(crate) fn encrypt_in_with(
         .map_err(|e| anyhow::anyhow!("Error loading group: {:?}", e))?
         .ok_or_else(|| anyhow::anyhow!("Group not found in storage"))?;
 
-    if !authenticated_data.is_empty() {
-        crate::mls::authenticated_data::check_outgoing(&group, authenticated_data)?;
-        group.set_aad(authenticated_data.to_vec());
-    }
+    stage(&mut group, message)?;
     #[cfg(not(feature = "virtual-clients"))]
     let message = group
         .create_message(provider, &signer, message)
@@ -387,6 +426,10 @@ pub(crate) fn encrypt_in_with(
     let message = crate::mls::single_sender::create_message(&mut group, provider, &signer, message)
         .map_err(|e| anyhow::anyhow!("Encryption error: {:?}", e));
     group.set_aad(Vec::new());
+    #[cfg(feature = "mimi-app-data")]
+    group
+        .set_safe_aad(Vec::new())
+        .map_err(|e| anyhow::anyhow!("clearing the Safe AAD: {e:?}"))?;
 
     Ok(message?.tls_serialize_detached()?)
 }
