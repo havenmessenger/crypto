@@ -974,16 +974,14 @@ fn the_bundles_group_info_is_the_one_the_installed_group_exports() {
         entries
     };
     let before = stored(&opened);
-    let message = opened
-        .group
-        .export_group_info(opened.provider.crypto(), &opened.signer, false)
-        .unwrap();
-    let MlsMessageBodyOut::GroupInfo(exported) = message.body() else {
-        panic!("the exported message is not a GroupInfo");
-    };
+    let exported = crate::mimi::group_info::export_for_hub(
+        &opened.group,
+        opened.provider.crypto(),
+        &opened.signer,
+    )
+    .unwrap();
     assert_eq!(
-        exported.tls_serialize_detached().unwrap(),
-        bundle.group_info,
+        exported.group_info, bundle.group_info,
         "PLANT-MIMI-BUNDLE-GROUP-INFO-IS-SUCCESSORS: the installed group exports the bundle's GroupInfo"
     );
     assert_eq!(

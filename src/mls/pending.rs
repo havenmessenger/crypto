@@ -873,8 +873,9 @@ fn staged_with(
     );
     let summary = summarize(&group, &after).map_err(|e| anyhow::anyhow!("{e}"))?;
     let for_hub = for_hub
-        .then(|| hub_exports(&after, &scratch, &signer))
-        .transpose()?;
+        .then(|| crate::mimi::group_info::export_for_hub(&after, scratch.crypto(), &signer))
+        .transpose()?
+        .map(|exported| (exported.group_info, exported.ratchet_tree));
     let welcome = match welcome {
         None => None,
         Some(WelcomeForm::Bare(welcome)) => Some(welcome.tls_serialize_detached()?),
@@ -909,26 +910,6 @@ fn staged_with(
             },
         },
         for_hub,
-    ))
-}
-
-/// The `GroupInfo` and ratchet tree of `after`, the group after a commit, as a hub tracking its tree takes them. The
-/// `GroupInfo` carries no tree: a hub that takes the tree beside it, as the MIMI protocol's `HandshakeBundle` sends it,
-/// refuses a `GroupInfo` that carries it as well.
-fn hub_exports(
-    after: &MlsGroup,
-    provider: &OpenMlsRustCrypto,
-    signer: &MlsSigner,
-) -> anyhow::Result<SuccessorExports> {
-    let message = after
-        .export_group_info(provider.crypto(), signer, false)
-        .map_err(|e| anyhow::anyhow!("the successor's GroupInfo was not exported: {e:?}"))?;
-    let MlsMessageBodyOut::GroupInfo(group_info) = message.body() else {
-        anyhow::bail!("the exported message is not a GroupInfo");
-    };
-    Ok((
-        group_info.tls_serialize_detached()?,
-        after.export_ratchet_tree().tls_serialize_detached()?,
     ))
 }
 

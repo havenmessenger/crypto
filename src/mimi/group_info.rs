@@ -11,6 +11,7 @@ use openmls::group::{ProposalStore, PublicGroup};
 use openmls::messages::group_info::VerifiableGroupInfo;
 use openmls::prelude::*;
 use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_traits::signatures::Signer;
 use openmls_traits::OpenMlsProvider;
 use tls_codec::{Deserialize as _, Serialize as _};
 
@@ -50,19 +51,30 @@ pub fn mimi_export_group_info(
     bundle_bytes: Vec<u8>,
 ) -> anyhow::Result<MimiGroupInfo> {
     let opened = open_group(group_state_bytes, bundle_bytes)?;
-    let message = opened
-        .group
-        .export_group_info(opened.provider.crypto(), &opened.signer, false)
+    export_for_hub(&opened.group, opened.provider.crypto(), &opened.signer)
+}
+
+/// The `GroupInfo` and ratchet tree of `group` at its current epoch, as a hub tracking the group's tree takes them: the
+/// `GroupInfo` signed by `signer`'s leaf and carrying no ratchet tree extension, since a hub that takes the tree beside
+/// it, as the MIMI protocol's `HandshakeBundle` sends it, refuses a `GroupInfo` that carries it as well.
+///
+/// The only place this crate exports a `GroupInfo`. A `GroupInfo`'s external public key is what lets a party join the
+/// group by external commit, which the MIMI lane's drafts allow and the native lane never does, so every export is the
+/// MIMI lane's and lives here.
+pub(crate) fn export_for_hub(
+    group: &MlsGroup,
+    crypto: &impl OpenMlsCrypto,
+    signer: &impl Signer,
+) -> anyhow::Result<MimiGroupInfo> {
+    let message = group
+        .export_group_info(crypto, signer, false)
         .map_err(|e| anyhow::anyhow!("the group's GroupInfo was not exported: {e:?}"))?;
     let MlsMessageBodyOut::GroupInfo(group_info) = message.body() else {
         anyhow::bail!("the exported message is not a GroupInfo");
     };
     Ok(MimiGroupInfo {
         group_info: group_info.tls_serialize_detached()?,
-        ratchet_tree: opened
-            .group
-            .export_ratchet_tree()
-            .tls_serialize_detached()?,
+        ratchet_tree: group.export_ratchet_tree().tls_serialize_detached()?,
     })
 }
 
