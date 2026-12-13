@@ -816,3 +816,121 @@ fn an_updates_entries_read_as_each_scid_and_its_head_version() {
 
 #[path = "app_data_leaf_removal_tests.rs"]
 mod leaf_removal;
+
+/// `member` takes `message`, a Commit, with the MLS implementation directly, and merges it.
+fn merge_commit(member: &mut Member, message: &MlsMessageOut) {
+    let message = MlsMessageIn::tls_deserialize_exact(message.tls_serialize_detached().unwrap())
+        .unwrap()
+        .try_into_protocol_message()
+        .unwrap();
+    let processed = member
+        .group
+        .process_message(&member.provider, message)
+        .unwrap();
+    let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
+        panic!("a Commit");
+    };
+    member
+        .group
+        .merge_staged_commit(&member.provider, *staged)
+        .unwrap();
+}
+
+/// `member` takes `message`, a Proposal, with the MLS implementation directly, and keeps it for the Commit that follows.
+fn keep_proposal(member: &mut Member, message: &MlsMessageOut) {
+    let message = MlsMessageIn::tls_deserialize_exact(message.tls_serialize_detached().unwrap())
+        .unwrap()
+        .try_into_protocol_message()
+        .unwrap();
+    let processed = member
+        .group
+        .process_message(&member.provider, message)
+        .unwrap();
+    let ProcessedMessageContent::ProposalMessage(proposal) = processed.into_content() else {
+        panic!("a Proposal");
+    };
+    member
+        .group
+        .store_pending_proposal(member.provider.storage(), *proposal)
+        .unwrap();
+}
+
+/// The room of [`alice_and_bob`] with Bob's second device (21) added by Alice: Alice, Bob's first device and Bob's
+/// second, each with its view. The record holds Bob's head, so the Add needs no update to it.
+fn alice_and_bobs_two_devices() -> (Member, Member, Member) {
+    let (_, bob, mut alice, mut bob_first) = alice_and_bob();
+    let (package, provider) = key_package(of(&bob), 21);
+    let (commit, welcome, _) = alice
+        .group
+        .add_members(
+            &alice.provider,
+            &alice.signer,
+            &[package.key_package().clone()],
+        )
+        .unwrap();
+    alice.group.merge_pending_commit(&alice.provider).unwrap();
+    merge_commit(&mut bob_first, &commit);
+    let welcome =
+        MlsMessageIn::tls_deserialize_exact(welcome.tls_serialize_detached().unwrap()).unwrap();
+    let MlsMessageBodyIn::Welcome(welcome) = welcome.extract() else {
+        panic!("a Welcome");
+    };
+    let join = MlsGroupJoinConfig::builder()
+        .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
+        .build();
+    let group = StagedWelcome::new_from_welcome(&provider, &join, welcome, None)
+        .unwrap()
+        .into_group(&provider)
+        .unwrap();
+    let bob_second = Member {
+        provider,
+        signer: signer(21),
+        group,
+        seed: 21,
+    };
+    (alice, bob_first, bob_second)
+}
+
+/// A Commit that removes a member is taken by that member, which holds no tree after it to read; a member the same
+/// Commit keeps reads the tree after it under the rules in full. Here Alice's Commit removes Bob's second device and adds
+/// Carol with no update to the record: Bob's second device takes its removal, and Bob's first device refuses the Commit
+/// for the record it breaks. Revert check: check the removed member's tree as any other's and it refuses its own
+/// removal (PLANT-SELF-REMOVED-CHECKED).
+#[test]
+fn a_commit_removing_this_member_is_taken_and_a_kept_member_checks_it_in_full() {
+    let (mut alice, mut bob_first, mut bob_second) = alice_and_bobs_two_devices();
+    let carol = log("carol", 3, &[device(30)], &["mimi://example.com/u/carol"]);
+    let (carol_package, _) = key_package(of(&carol), 30);
+    let (proposal, _) = alice
+        .group
+        .propose_add_member(&alice.provider, &alice.signer, carol_package.key_package())
+        .unwrap();
+    keep_proposal(&mut bob_first, &proposal);
+    keep_proposal(&mut bob_second, &proposal);
+    let (commit, _, _) = alice
+        .group
+        .remove_members(
+            &alice.provider,
+            &alice.signer,
+            &[bob_second.group.own_leaf_index()],
+        )
+        .unwrap();
+    let commit = commit.tls_serialize_detached().unwrap();
+
+    let (left, _) =
+        mimi_process_commit_app_data(state_of(&bob_second), Vec::new(), commit.clone(), &keep)
+            .expect("PLANT-SELF-REMOVED-CHECKED: the removed device takes its removal");
+    let state: GroupState = serde_json::from_slice(&left).unwrap();
+    assert_eq!(state.group_id, bob_second.group.group_id().as_slice());
+
+    let refused = bob_takes(&bob_first, commit).expect_err("the device the Commit keeps checks it");
+    assert_eq!(
+        reason(&refused),
+        Some(CommitRefusalReason::Credential),
+        "{refused:#}"
+    );
+    assert!(
+        format!("{refused:#}").contains("Record matches"),
+        "{refused:#}"
+    );
+}

@@ -276,7 +276,8 @@ fn brings_did_webvh(staged: &StagedCommit) -> bool {
 /// `staged`, a Commit processed on `group` (the group before it is merged), checked against the rules over the tree
 /// after it, as the MLS implementation computes that tree. In a room whose state does not live in the app data
 /// dictionary, only the leaves the Commit brings are read: one that is a `did_webvh` leaf refuses it. The room's
-/// existing leaves cannot be, as each was refused on its way in.
+/// existing leaves cannot be, as each was refused on its way in. A Commit that removes this member is not checked
+/// against the tree after it, which this member does not hold.
 pub fn check_staged_commit(
     group: &MlsGroup,
     staged: &StagedCommit,
@@ -288,6 +289,12 @@ pub fn check_staged_commit(
         if brings_did_webvh(staged) {
             return Err(CommitRefusal::did_webvh_rule(NOT_AN_APP_DATA_ROOM));
         }
+        return Ok(());
+    }
+    // A Commit that removes this member leaves it no tree to read: the rules are about the group after the Commit,
+    // which this member no longer holds or sends in. The MLS implementation has validated the Commit itself before
+    // this check, so only a valid Commit removes the member.
+    if staged.self_removed() {
         return Ok(());
     }
     let tree = staged

@@ -5,6 +5,11 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- With `did-webvh`, a member processes a Commit that removes it from an app data room. The did_webvh rules read the
+  tree after a Commit, which the member a Commit removes does not hold, and refused the Commit for that reason, so a
+  removed member could never take its own removal. A Commit that removes this member is no longer checked against the
+  tree after it; the MLS implementation validates the Commit itself first, and a member the same Commit keeps checks
+  the tree after it in full.
 - With `did-webvh`, a Commit that adds the first `did_webvh` member to an app data room whose `app_components` does
   not name the `did_webvh_heads` record carries an AppDataUpdate to `app_components`, the room's list with the record
   added, beside the record holding the member's head. A later `did_webvh` add, and a Basic one, leave `app_components`
