@@ -1,0 +1,9 @@
+A frank made by another implementation's hub, for this crate's receiver to verify.
+
+mimihubd_frank.json
+  From github.com/havenmessenger/interop tests/vectors/franking/, byte for byte. Written there by
+  mimihubd/src/franking_vector_tests.rs (the_checked_in_frank_vector_is_what_this_hub_makes) through that hub's own
+  franking code: its published franking agent and the Frank for a message of the given application data, salt,
+  sender, room and acceptance time (draft-ietf-mimi-protocol section 5.4.1), under the fixed keys the file names.
+  Read by src/mimi/frank_vector_tests.rs: the same message is sent through this crate's franked send in a room naming
+  that agent, and check_frank must take the hub's frank, and refuse it for anything else.

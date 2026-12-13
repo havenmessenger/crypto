@@ -1,0 +1,15 @@
+{
+  "accepted_timestamp": 1700000000000,
+  "agent": "2022fc297792f0b6ffc0bfcfdb7edb0c0aa14e025a365ec0e342e86e3829cb74b60001126d696d693a2f2f6875622e6578616d706c65",
+  "application_data": "616e20656e636f646564204d494d4920636f6e74656e74",
+  "ciphersuite": 1,
+  "frank": "c1b09d2f60bd366f0393466840fe44f771e1e8bea729e635e9ae97b425a0e61f00014040e2964e6a6018823225b3b8befc90f736ed6c6957bb0d4964472dc352c16a8816211d2f5ff367560ffa68ca58c7e3b8971dc7c2b301322bb03e65887aa4a71c0b",
+  "frank_aad": "46f654c5c26843b2cd44a00ebfc0d4e52638d9c5779e5b0b43183aa47ffed4c3",
+  "generator": "github.com/havenmessenger/interop mimihubd/src/franking_vector_tests.rs, the_checked_in_frank_vector_is_what_this_hub_makes (MIMIHUBD_WRITE_FRANK_VECTOR=1 writes it)",
+  "hub_domain": "hub.example",
+  "hub_key": "2121212121212121212121212121212121212121212121212121212121212121",
+  "room_uri": "mimi://hub.example/r/room",
+  "salt": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+  "sender_uri": "mimi://hub.example/u/alice",
+  "signing_seed": "4343434343434343434343434343434343434343434343434343434343434343"
+}

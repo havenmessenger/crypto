@@ -357,3 +357,7 @@ fn sender_uri(sender: &AuthenticatedSender) -> Option<String> {
 #[cfg(test)]
 #[path = "frank_verify_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "frank_vector_tests.rs"]
+mod vector_tests;
