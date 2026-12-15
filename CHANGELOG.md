@@ -5,6 +5,11 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- With `did-webvh`, a member leaf signs one more kind of object: `MimiSignLabel::MemberSuccession`, under the label
+  `MemberSuccessionTBS`, a member's claim that another leaf carries it on, signed by a leaf the member's log
+  authorized. The label is this crate's, not one MIMI or MLS defines, and no MLS structure signs under it.
+  `mimi_verify_member_signature` checks a member's signature under a label against an Ed25519 key the verifier already
+  holds for the member, strictly: a non-canonical signature or a small-order key is refused.
 - With `did-webvh`, a member processes a Commit that removes it from an app data room. The did_webvh rules read the
   tree after a Commit, which the member a Commit removes does not hold, and refused the Commit for that reason, so a
   removed member could never take its own removal. A Commit that removes this member is no longer checked against the

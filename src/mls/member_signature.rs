@@ -1,9 +1,9 @@
-//! A member leaf's signature over a MIMI object that is not an MLS one, under a label from a closed set.
+//! A member leaf's signature over an object that is not an MLS one, under a label from a closed set, and its check.
 //!
 //! RFC 9420 §5.1.2 `SignWithLabel` separates what a key signs only by its label. A function that signed under any label
 //! a caller named would sign `LeafNodeTBS`, `FramedContentTBS` or `KeyPackageTBS` content with the member's leaf key, and
-//! so stand in for the member in its groups. So the label here is [`MimiSignLabel`], whose every value is a MIMI label
-//! that no MLS structure uses, and no other label can be named. The leaf's private key is read inside the call and never
+//! so stand in for the member in its groups. So the label here is [`MimiSignLabel`], whose every value is a label that no
+//! MLS structure uses, and no other label can be named. The leaf's private key is read inside the call and never
 //! returned.
 
 use openmls::prelude::*;
@@ -16,8 +16,8 @@ use super::member_leaf::NO_MEMBER_LEAF;
 use super::{IdentityBundle, MlsSigner};
 use crate::credential::{read, MemberCredential as ReadCredential};
 
-/// What a member leaf may sign outside MLS: one value per MIMI signature this crate makes. No label can be named any
-/// other way:
+/// What a member leaf may sign outside MLS: one value per signature this crate makes. No label can be named any other
+/// way:
 ///
 /// ```compile_fail
 /// let _ = crypto_core::mls::member_signature::mimi_sign_as_member(Vec::new(), "LeafNodeTBS", b"");
@@ -26,16 +26,21 @@ use crate::credential::{read, MemberCredential as ReadCredential};
 pub enum MimiSignLabel {
     /// protocol-07 §5.2: `key_material_request_signature`, over `KeyMaterialRequestTBS`.
     KeyMaterialRequest,
+    /// A member's claim that another leaf carries it on, over `MemberSuccessionTBS`: the claim's bytes, signed by a leaf
+    /// the member's log authorized before it. Neither MIMI nor MLS defines this structure; the label is this crate's, and
+    /// no other signature is made under it.
+    MemberSuccession,
 }
 
 impl MimiSignLabel {
     /// Every label, for the check that none is a label MLS signs under.
-    pub const ALL: [Self; 1] = [Self::KeyMaterialRequest];
+    pub const ALL: [Self; 2] = [Self::KeyMaterialRequest, Self::MemberSuccession];
 
     /// The label as `SignWithLabel` writes it: `"MLS 1.0 "` and the structure's name.
     const fn label(self) -> &'static [u8] {
         match self {
             Self::KeyMaterialRequest => b"MLS 1.0 KeyMaterialRequestTBS",
+            Self::MemberSuccession => b"MLS 1.0 MemberSuccessionTBS",
         }
     }
 }
@@ -135,6 +140,26 @@ pub fn mimi_sign_as_member(
         signature_key: identity.public_key_bytes.clone(),
         credential: encoded(&credential)?,
     })
+}
+
+/// Check that `signature` is the signature [`mimi_sign_as_member`] makes over `content` under `label` with the leaf
+/// whose Ed25519 public key is `signature_key`. The key is the one the verifier already holds for the member, such as
+/// a key its log authorizes, never one taken from what is being checked. The check is strict: a non-canonical signature
+/// or a small-order key is refused.
+pub fn mimi_verify_member_signature(
+    label: MimiSignLabel,
+    content: &[u8],
+    signature: &[u8],
+    signature_key: &[u8; 32],
+) -> anyhow::Result<()> {
+    let key = ed25519_dalek::VerifyingKey::from_bytes(signature_key)
+        .map_err(|_| anyhow::anyhow!("the member's key is not an Ed25519 public key"))?;
+    let signature = ed25519_dalek::Signature::from_slice(signature)
+        .map_err(|_| anyhow::anyhow!("the member's signature is not an Ed25519 signature"))?;
+    key.verify_strict(&sign_content(label, content)?, &signature)
+        .map_err(|_| {
+            anyhow::anyhow!("the member's signature does not verify under this label and key")
+        })
 }
 
 #[cfg(test)]
