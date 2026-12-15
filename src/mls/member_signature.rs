@@ -26,9 +26,9 @@ use crate::credential::{read, MemberCredential as ReadCredential};
 pub enum MimiSignLabel {
     /// protocol-07 §5.2: `key_material_request_signature`, over `KeyMaterialRequestTBS`.
     KeyMaterialRequest,
-    /// A member's claim that another leaf carries it on, over `MemberSuccessionTBS`: the claim's bytes, signed by a leaf
-    /// the member's log authorized before it. Neither MIMI nor MLS defines this structure; the label is this crate's, and
-    /// no other signature is made under it.
+    /// A member's claim that another leaf carries it on: the claim's bytes, signed by a leaf the member's log authorized
+    /// before it. Neither MIMI nor MLS defines this structure, so its label is named under this project's domain, a name
+    /// no IETF document will take, and no other signature is made under it.
     MemberSuccession,
 }
 
@@ -36,11 +36,11 @@ impl MimiSignLabel {
     /// Every label, for the check that none is a label MLS signs under.
     pub const ALL: [Self; 2] = [Self::KeyMaterialRequest, Self::MemberSuccession];
 
-    /// The label as `SignWithLabel` writes it: `"MLS 1.0 "` and the structure's name.
+    /// The label as `SignWithLabel` writes it (RFC 9420 §5.1.2): `"MLS 1.0 "` and the structure's name.
     const fn label(self) -> &'static [u8] {
         match self {
             Self::KeyMaterialRequest => b"MLS 1.0 KeyMaterialRequestTBS",
-            Self::MemberSuccession => b"MLS 1.0 MemberSuccessionTBS",
+            Self::MemberSuccession => b"MLS 1.0 havenmessenger.com/member-succession/v1",
         }
     }
 }

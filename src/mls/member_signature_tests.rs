@@ -136,11 +136,11 @@ fn no_label_a_member_can_sign_under_is_one_mls_signs_under() {
 }
 
 /// A known answer made apart from this crate, as RFC 8032 Ed25519 over RFC 9420 `SignContent`: the seed of 32 bytes of
-/// 0x07, signing [`SUCCESSION_CONTENT`] under `MemberSuccessionTBS`.
+/// 0x07, signing [`SUCCESSION_CONTENT`] under `havenmessenger.com/member-succession/v1`.
 const SUCCESSION_CONTENT: &[u8] = b"a member carried on by another leaf";
-const SUCCESSION_SIGN_CONTENT: &str = "1b4d4c5320312e30204d656d62657253756363657373696f6e5442532361206d656d6265722063617272696564206f6e20627920616e6f74686572206c656166";
+const SUCCESSION_SIGN_CONTENT: &str = "2f4d4c5320312e3020686176656e6d657373656e6765722e636f6d2f6d656d6265722d73756363657373696f6e2f76312361206d656d6265722063617272696564206f6e20627920616e6f74686572206c656166";
 const SUCCESSION_KEY: &str = "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const SUCCESSION_SIGNATURE: &str = "b574d15730c64f1fde088f3da025f4850b9fd0335c71e11666d012fc6c64d529add3bb8c1a73d34a2be3666c5b101fae3301dfe520e552c5f4a9cf5ca267e302";
+const SUCCESSION_SIGNATURE: &str = "4056cdf0e2baa61db8b24c59e319b4c524d45a6179c9d46a14dd2f2d8cf1326cdad38cadd09dcc83357d0ecfd03d6f58b4b7762de4e5690b585e4bba8239570d";
 
 fn succession_key() -> [u8; 32] {
     hex::decode(SUCCESSION_KEY).unwrap().try_into().unwrap()
