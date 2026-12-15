@@ -145,7 +145,8 @@ pub fn mimi_sign_as_member(
 /// Check that `signature` is the signature [`mimi_sign_as_member`] makes over `content` under `label` with the leaf
 /// whose Ed25519 public key is `signature_key`. The key is the one the verifier already holds for the member, such as
 /// a key its log authorizes, never one taken from what is being checked. The check is strict: a non-canonical signature
-/// or a small-order key is refused.
+/// or a small-order key is refused. It reads Ed25519 only, because the MLS ciphersuite is pinned to one whose signatures
+/// are Ed25519; a leaf of any other scheme is refused here rather than read some other way.
 pub fn mimi_verify_member_signature(
     label: MimiSignLabel,
     content: &[u8],
