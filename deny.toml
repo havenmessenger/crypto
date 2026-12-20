@@ -18,11 +18,12 @@ yanked = "deny"
 unmaintained = "all"
 unused-ignored-advisory = "deny"
 ignore = [
-    # `rsa` Marvin attack timing side-channel. Chain: rsa 0.9 <- pgp <- crypto-core, compiled. Accepted risk: the
-    # vulnerable operation is RSA PKCS#1 v1.5 decryption on the caller's own device, and RSA is never the key type
-    # this crate generates (ECC Curve25519 is the default); there is no remote timing oracle. The fix is rsa 0.10.0,
-    # released, but pgp (to its newest release) still requires rsa ^0.9, so it cannot be taken yet.
-    { id = "RUSTSEC-2023-0071", reason = "Marvin attack on rsa 0.9: on-device decryption only, no remote timing oracle; the fixed rsa 0.10 is blocked by pgp. until: release pgp requires rsa ^0.10" },
+    # `rsa` Marvin attack timing side-channel. Chain: rsa 0.9 <- pgp <- crypto-core, compiled. The vulnerable operation
+    # is RSA PKCS#1 v1.5 decryption, which runs on the key holder's own device. This crate generates RSA keys on request
+    # ("rsa2048", "rsa4096"; Curve25519 is the default) and decrypts with any key it is given, so an application that
+    # decrypts many messages a stranger chose, and lets that stranger see how long each took, carries the risk. The fix
+    # is rsa 0.10, which pgp 0.23 takes; this crate is on pgp 0.14, so the ignore stands until that upgrade lands.
+    { id = "RUSTSEC-2023-0071", reason = "Marvin attack on rsa 0.9: decryption on the key holder's device; the fixed rsa 0.10 comes with pgp 0.23, not yet taken. until: lock pgp >= 0.23.0" },
 
     # `proc-macro-error2` unmaintained, no known vulnerability. Chain: proc-macro-error2 <- hax-lib-macros 0.3 <-
     # hax-lib 0.3 <- core-models <- libcrux-intrinsics <- libcrux-sha3 <- hpke-rs. A procedural macro, run at build
@@ -32,8 +33,9 @@ ignore = [
     # `crypto-bigint` 0.5.5 can branch on secret values. Chain: crypto-bigint 0.5.5 <- elliptic-curve 0.13 <-
     # {p256, p384, p521, k256, ecdsa, primeorder} 0.13 <- pgp <- crypto-core. Accepted risk: the leak needs secret
     # integers on the NIST/secp curves inside pgp; this crate's own keys are Ed25519/Curve25519 or RSA, and nothing
-    # returns operation timing to a remote party. The fix (0.7.6) needs elliptic-curve 0.14, which pgp has not taken.
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 via pgp's elliptic-curve 0.13 family; this crate's keys never take the NIST/secp path. until: release pgp requires elliptic-curve ^0.14" },
+    # returns operation timing to a remote party. The fix (0.7.6) needs elliptic-curve 0.14, which pgp 0.23 takes; this
+    # crate is on pgp 0.14, so the ignore stands until that upgrade lands.
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 via pgp's elliptic-curve 0.13 family; this crate's keys never take the NIST/secp path; the fix comes with pgp 0.23, not yet taken. until: lock pgp >= 0.23.0" },
 
     # `chrono` unmaintained, no known vulnerability and no maintained release. Used directly by this crate and by
     # pgp 0.14; pgp's newest release has dropped it, so the way out is this crate's own pgp upgrade plus its direct use.
