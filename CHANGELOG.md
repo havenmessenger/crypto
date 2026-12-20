@@ -5,6 +5,11 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `mls::compact_bundle::compact` writes an identity bundle in a small form, and `expand` reads it back. Each `KeyPackage`
+  is kept once, as its MLS bytes, and each different credential once, so a bundle of many `KeyPackage`s whose credential
+  carries a long log takes a fraction of its JSON. `compact` refuses a bundle its small form would not give back byte for
+  byte, and `expand` refuses a small form changed anywhere. The small form holds the bundle's private keys and needs the
+  same protection. No existing function or format changes.
 - With `did-webvh`, a member leaf signs one more kind of object: `MimiSignLabel::MemberSuccession`, under the label
   `havenmessenger.com/member-succession/v1`, a member's claim that another leaf carries it on, signed by a leaf the
   member's log authorized. The label is named under this project's domain, a name no MIMI or MLS document will take,

@@ -9,6 +9,7 @@ pub mod authenticated_data;
 pub(crate) mod capabilities;
 pub mod carrier_binding;
 pub mod commit_refusal;
+pub mod compact_bundle;
 pub mod entry_codec;
 pub mod groups;
 pub mod inspection;
