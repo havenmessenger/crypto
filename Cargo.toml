@@ -46,6 +46,9 @@ virtual-clients = [
 # draft's reference crate. The group rules keep their record in the app data dictionary, so this needs mimi-app-data.
 # Off by default.
 did-webvh = ["dep:mls-didwebvh", "mimi-app-data"]
+# Commits no room of this library makes (src/mimi/test_commits.rs), for the tests of a consumer that must refuse them.
+# Never turned on by a shipped build.
+test-helpers = []
 
 [dependencies]
 anyhow = "1.0.100"

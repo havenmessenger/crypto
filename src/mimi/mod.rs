@@ -59,6 +59,8 @@ pub mod franking;
 #[cfg(feature = "did-webvh")]
 pub use didwebvh_rules::{heads_component, heads_update_versions};
 pub mod group_info;
+#[cfg(any(test, feature = "test-helpers"))]
+pub mod test_commits;
 pub mod view;
 
 use crate::mls::pending::{open_group, staged, OpenedGroup, PendingCommit, WelcomeForm};
@@ -1784,6 +1786,8 @@ pub fn mimi_process_welcome_non_atomic(
     complete_welcome(prepared)
 }
 
+#[cfg(test)]
+mod test_commits_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -5,6 +5,9 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- A new feature, `test-helpers`, off by default and for tests only, makes a Commit that names an external sender in a
+  group (`mimi::test_commits`). MLS takes such a Commit, so a consumer whose rooms take no external sender has to refuse
+  it, and needs one to test that with. No existing function or format changes.
 - With `did-webvh`, `mimi_commit_renewing_own_leaf_removing_leaves` makes one Commit in which a member's device renews
   its own leaf to the member's newer log and removes the member's leaves that log no longer authorizes, with the room's
   record of heads raised to that log. The three go together because the group rules take none of them alone. After it a
