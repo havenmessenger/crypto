@@ -7,7 +7,7 @@ use crate::mimi::app_data::mimi_commit_app_data_bundle_removing_leaves;
 use crate::mls::member_leaf::group_member_leaves;
 
 /// Alice's room with Bob (device 20), after Alice added Bob's second device (21): the two logs, Alice's state and Bob's.
-fn with_bobs_second_leaf() -> (DidLog, DidLog, Vec<u8>, Vec<u8>) {
+pub(super) fn with_bobs_second_leaf() -> (DidLog, DidLog, Vec<u8>, Vec<u8>) {
     let (alice, bob, alice_member, bob_member) = alice_and_bob();
     let (second, _) = key_package(of(&bob), 21);
     let (alice_state, _, commit) = mimi_commit_app_data_bundle(
@@ -30,7 +30,7 @@ fn with_bobs_second_leaf() -> (DidLog, DidLog, Vec<u8>, Vec<u8>) {
 }
 
 /// Each leaf of `state`: its index and signature key.
-fn leaves_of(state: &[u8]) -> Vec<(u32, Vec<u8>)> {
+pub(super) fn leaves_of(state: &[u8]) -> Vec<(u32, Vec<u8>)> {
     group_member_leaves(state)
         .unwrap()
         .into_iter()
@@ -39,7 +39,7 @@ fn leaves_of(state: &[u8]) -> Vec<(u32, Vec<u8>)> {
 }
 
 /// Alice's Commit to `state` removing `removed` and adding `added`: her state after it and the Commit.
-fn alice_commits(
+pub(super) fn alice_commits(
     state: &[u8],
     added: &[&KeyPackageBundle],
     removed: Vec<(u32, Vec<u8>)>,

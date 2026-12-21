@@ -510,6 +510,7 @@ pub fn mimi_commit_app_data_bundle(
         opened,
         key_packages,
         leaves,
+        None,
         updates,
         resolve,
         authenticated_data,
@@ -533,9 +534,99 @@ pub fn mimi_commit_app_data_bundle_removing_leaves(
     authenticated_data: Vec<u8>,
 ) -> anyhow::Result<MimiCommitBundle> {
     let opened = open_group(group_state_bytes, bundle_bytes)?;
+    let leaves = exact_leaves(&opened, &removed_leaves)?;
+    commit_app_data_bundle(
+        opened,
+        key_packages,
+        leaves,
+        None,
+        updates,
+        resolve,
+        authenticated_data,
+    )
+}
+
+/// A commit in which a `did_webvh` member's device renews its own leaf's credential to `credential`, the member's newer
+/// log, and removes the leaves of the member's own devices that log no longer authorizes, `removed_leaves`, each named as
+/// [`mimi_commit_app_data_bundle_removing_leaves`] names one. The two go in one commit because neither can go alone: the
+/// room's record of heads rises to the newer log only with a leaf that carries it, and then no leaf that log does not
+/// authorize may stay (draft-atwood-mls-didwebvh-credential §Group Consistency Rules). After it the room's record holds
+/// the newer log's head, so no leaf with the older log can put a removed device back. The committer keeps its signature
+/// key; the bundle it holds is not changed.
+///
+/// # Errors
+/// When the committer's leaf is not a `did_webvh` member's; when `credential` is not a valid successor of its credential
+/// for the same key ([`crate::credential::is_valid_mimi_successor`]); when a removed leaf is another member's, or its key
+/// is one the newer log still authorizes; when nothing is removed; and as
+/// [`mimi_commit_app_data_bundle_removing_leaves`].
+#[cfg(feature = "did-webvh")]
+pub fn mimi_commit_renewing_own_leaf_removing_leaves(
+    group_state_bytes: Vec<u8>,
+    bundle_bytes: Vec<u8>,
+    credential: Vec<u8>,
+    removed_leaves: Vec<(u32, Vec<u8>)>,
+    resolve: Resolve<'_>,
+    authenticated_data: Vec<u8>,
+) -> anyhow::Result<MimiCommitBundle> {
+    use crate::credential::{is_valid_mimi_successor, read, MemberCredential};
+    let opened = open_group(group_state_bytes, bundle_bytes)?;
+    anyhow::ensure!(
+        !removed_leaves.is_empty(),
+        "the commit names no leaf to remove"
+    );
+    let leaves = exact_leaves(&opened, &removed_leaves)?;
+    let own = opened
+        .group
+        .own_leaf_node()
+        .ok_or_else(|| anyhow::anyhow!("the committer holds no leaf of the group"))?;
+    let key = own.signature_key().as_slice();
+    let renewed = Credential::new(own.credential().credential_type(), credential);
+    anyhow::ensure!(
+        is_valid_mimi_successor(own.credential(), key, &renewed, key),
+        "the credential is not a valid successor of the committer's own"
+    );
+    let Some(MemberCredential::DidWebvh(member)) = read(&renewed, key) else {
+        anyhow::bail!("the committer's leaf is not a did_webvh member's");
+    };
+    let log = member.into_log();
+    for (leaf_index, removed_key) in &removed_leaves {
+        let same_member = opened
+            .group
+            .members()
+            .find(|member| member.index.u32() == *leaf_index)
+            .and_then(|member| read(&member.credential, &member.signature_key))
+            .is_some_and(
+                |read| matches!(read, MemberCredential::DidWebvh(leaf) if leaf.scid() == log.scid()),
+            );
+        anyhow::ensure!(
+            same_member,
+            "MLS leaf index {leaf_index} is not a leaf of the committer's own member"
+        );
+        anyhow::ensure!(
+            !log.authorizes(removed_key),
+            "the newer log still authorizes the key of MLS leaf index {leaf_index}"
+        );
+    }
+    commit_app_data_bundle(
+        opened,
+        Vec::new(),
+        leaves,
+        Some(renewed),
+        Vec::new(),
+        resolve,
+        authenticated_data,
+    )
+}
+
+/// The leaves `removed_leaves` names, each a leaf index and the signature key the caller saw there. Refused when an index
+/// holds no leaf, holds another signature key, is named twice or is the committer's own.
+fn exact_leaves(
+    opened: &crate::mls::pending::OpenedGroup,
+    removed_leaves: &[(u32, Vec<u8>)],
+) -> anyhow::Result<Vec<LeafNodeIndex>> {
     let own = opened.group.own_leaf_index();
     let mut leaves: Vec<LeafNodeIndex> = Vec::with_capacity(removed_leaves.len());
-    for (leaf_index, expected_signature_key) in &removed_leaves {
+    for (leaf_index, expected_signature_key) in removed_leaves {
         let index = LeafNodeIndex::new(*leaf_index);
         anyhow::ensure!(
             index != own,
@@ -556,14 +647,7 @@ pub fn mimi_commit_app_data_bundle_removing_leaves(
         );
         leaves.push(index);
     }
-    commit_app_data_bundle(
-        opened,
-        key_packages,
-        leaves,
-        updates,
-        resolve,
-        authenticated_data,
-    )
+    Ok(leaves)
 }
 
 /// A commit that renews the committer's own leaf in the MIMI room `group_state_bytes` holds, and changes nothing else,
@@ -590,6 +674,7 @@ pub fn mimi_self_update_bundle(
         opened,
         Vec::new(),
         Vec::new(),
+        None,
         Vec::new(),
         &nothing,
         Vec::new(),
@@ -597,11 +682,13 @@ pub fn mimi_self_update_bundle(
 }
 
 /// The commit [`mimi_commit_app_data_bundle`], [`mimi_commit_app_data_bundle_removing_leaves`] and
-/// [`mimi_self_update_bundle`] make, on the opened group, once the leaves it removes are known.
+/// [`mimi_self_update_bundle`] make, on the opened group, once the leaves it removes are known. With `renewed`, the
+/// committer's leaf carries that credential from this commit on, under the key it has.
 fn commit_app_data_bundle(
     mut opened: crate::mls::pending::OpenedGroup,
     key_packages: Vec<Vec<u8>>,
     leaves: Vec<LeafNodeIndex>,
+    renewed: Option<Credential>,
     updates: Vec<(u16, Vec<u8>)>,
     resolve: Resolve<'_>,
     authenticated_data: Vec<u8>,
@@ -615,7 +702,24 @@ fn commit_app_data_bundle(
         .map(|key_package| validated_key_package(&opened, key_package))
         .collect::<anyhow::Result<Vec<_>>>()?;
     #[cfg(feature = "did-webvh")]
-    let updates = with_heads_update(&opened, &adds, &leaves, updates)?;
+    let updates = with_heads_update(&opened, &adds, &leaves, renewed.as_ref(), updates)?;
+    let own_leaf = match renewed {
+        Some(credential) => {
+            let signature_key = opened
+                .group
+                .own_leaf_node()
+                .ok_or_else(|| anyhow::anyhow!("the committer holds no leaf of the group"))?
+                .signature_key()
+                .clone();
+            LeafNodeParameters::builder()
+                .with_credential_with_key(CredentialWithKey {
+                    credential,
+                    signature_key,
+                })
+                .build()
+        }
+        None => LeafNodeParameters::default(),
+    };
     let proposals = updates.iter().map(|(component, update)| {
         Proposal::AppDataUpdate(Box::new(AppDataUpdateProposal::update(
             *component,
@@ -629,6 +733,7 @@ fn commit_app_data_bundle(
         .add_proposals(proposals)
         .propose_adds(adds)
         .propose_removals(leaves)
+        .leaf_node_parameters(own_leaf)
         .load_psks(opened.provider.storage())
         .map_err(|e| anyhow::anyhow!("Error loading psks: {:?}", e))?
         // See MIMI_WELCOME_RATCHET_TREE. The GroupInfo the hub takes is exported from the group after the commit.
@@ -686,13 +791,15 @@ fn commit_app_data_bundle(
 /// `updates` with the AppDataUpdate to the did_webvh_heads record that a commit adding `adds` and removing `removed`
 /// must carry, so that the record after it is the expected one for the tree after it (the draft's §Expected Heads),
 /// when it changes. The tree after it: the group's leaves, without those `removed` or removed by a stored proposal the
-/// commit includes, with the leaves `adds` brings; the committer's own leaf keeps its credential. A caller's own update
-/// to the record is refused: the record follows the tree, never a caller.
+/// commit includes, with the leaves `adds` brings; the committer's own leaf keeps its credential, or carries `renewed`
+/// when the commit renews it. A caller's own update to the record is refused: the record follows the tree, never a
+/// caller.
 #[cfg(feature = "did-webvh")]
 fn with_heads_update(
     opened: &crate::mls::pending::OpenedGroup,
     adds: &[KeyPackage],
     removed: &[LeafNodeIndex],
+    renewed: Option<&Credential>,
     mut updates: Vec<(u16, Vec<u8>)>,
 ) -> anyhow::Result<Vec<(u16, Vec<u8>)>> {
     let Some(heads) = super::didwebvh_rules::heads_component() else {
@@ -717,9 +824,15 @@ fn with_heads_update(
         .members()
         .filter(|member| !gone.contains(&member.index))
         .collect();
+    let own = opened.group.own_leaf_index();
     let leaves = members
         .iter()
-        .map(|member| (&member.credential, member.signature_key.as_slice()))
+        .map(|member| {
+            let credential = renewed
+                .filter(|_| member.index == own)
+                .unwrap_or(&member.credential);
+            (credential, member.signature_key.as_slice())
+        })
         .chain(adds.iter().map(|key_package| {
             let leaf = key_package.leaf_node();
             (leaf.credential(), leaf.signature_key().as_slice())

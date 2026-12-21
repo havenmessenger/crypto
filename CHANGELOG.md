@@ -5,6 +5,10 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- With `did-webvh`, `mimi_commit_renewing_own_leaf_removing_leaves` makes one Commit in which a member's device renews
+  its own leaf to the member's newer log and removes the member's leaves that log no longer authorizes, with the room's
+  record of heads raised to that log. The three go together because the group rules take none of them alone. After it a
+  removed device cannot be put back with the older log. No existing function or format changes.
 - `mls::compact_bundle::compact` writes an identity bundle in a small form, and `expand` reads it back. Each `KeyPackage`
   is kept once, as its MLS bytes, and each different credential once, so a bundle of many `KeyPackage`s whose credential
   carries a long log takes a fraction of its JSON. `compact` refuses a bundle its small form would not give back byte for
