@@ -119,3 +119,34 @@ fn a_renewal_the_room_would_refuse_is_not_made() {
     assert!(words(&newer, vec![(2, device(20).to_vec())]).contains("expected signature key"));
     assert!(words(&newer, Vec::new()).contains("names no leaf to remove"));
 }
+
+/// The newer log drops two of the member's devices, and both have a leaf in the room. A Commit that removes only one of
+/// them would be refused by every receiver, so it is not made; one that removes both is made, and taken.
+#[test]
+fn a_renewal_that_leaves_another_dropped_leaf_behind_is_not_made() {
+    let (_, bob, alice_state, bob_state) = with_bobs_second_leaf();
+    let with_third = appended(&bob, 2, &[device(20), device(21), device(22)]);
+    let (third, _) = key_package(of(&with_third), 22);
+    let (alice_state, commit) =
+        alice_commits(&alice_state, &[&third], Vec::new()).expect("Alice adds Bob's third device");
+    let (bob_state, _) = mimi_process_commit_app_data(bob_state, Vec::new(), commit, &keep)
+        .expect("Bob takes his third device's Add");
+    let newer = appended(&with_third, 2, &[device(20)]);
+    let third_leaf = (3, device(22).to_vec());
+
+    let refused = bob_renews(&bob_state, &newer, second_leaf())
+        .expect_err("PLANT-RENEWAL-LEAVES-ONE-BEHIND: a Commit every receiver refuses was made");
+    assert!(
+        refused.to_string().contains("not authorized"),
+        "the refusal says a leaf's key is not authorized: {refused}"
+    );
+
+    let both = [second_leaf(), vec![third_leaf]].concat();
+    let (_, commit) = bob_renews(&bob_state, &newer, both).expect("both leaves are named");
+    let (alice_next, _) = mimi_process_commit_app_data(alice_state, Vec::new(), commit, &keep)
+        .expect("Alice takes the Commit that removes both");
+    assert_eq!(
+        leaves_of(&alice_next),
+        [(0, device(10).to_vec()), (1, device(20).to_vec())]
+    );
+}

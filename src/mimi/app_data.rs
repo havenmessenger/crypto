@@ -557,8 +557,9 @@ pub fn mimi_commit_app_data_bundle_removing_leaves(
 /// # Errors
 /// When the committer's leaf is not a `did_webvh` member's; when `credential` is not a valid successor of its credential
 /// for the same key ([`crate::credential::is_valid_mimi_successor`]); when a removed leaf is another member's, or its key
-/// is one the newer log still authorizes; when nothing is removed; and as
-/// [`mimi_commit_app_data_bundle_removing_leaves`].
+/// is one the newer log still authorizes; when nothing is removed; when another leaf of the member that the newer log
+/// does not authorize would stay, since every receiver refuses such a commit, so `removed_leaves` names all of them; and
+/// as [`mimi_commit_app_data_bundle_removing_leaves`].
 #[cfg(feature = "did-webvh")]
 pub fn mimi_commit_renewing_own_leaf_removing_leaves(
     group_state_bytes: Vec<u8>,
