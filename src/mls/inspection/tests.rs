@@ -271,3 +271,106 @@ fn commit_inspection_refuses_malformed_trailing_and_oversized_wire() {
         assert!(inspect_commit_message(&bytes).is_err());
     }
 }
+
+/// A room of two members and what happens there: the first member's state before and after a Commit, that Commit, the
+/// state the second member reaches by processing it, and another Commit the first member could have made instead.
+struct Told {
+    before: Vec<u8>,
+    commit: Vec<u8>,
+    committer: Vec<u8>,
+    receiver: Vec<u8>,
+    alice: Vec<u8>,
+    rival: Vec<u8>,
+}
+
+fn told_a_commit() -> Told {
+    use crate::mimi::{
+        mimi_add_member_commit, mimi_add_member_commit_appsync, mimi_create_group,
+        mimi_generate_identity, mimi_process_welcome_non_atomic, mls_process_commit_appsync,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let member = |name: &str| mimi_generate_identity(format!("made-{name}"), now).unwrap();
+    let (_, _, alice) = member("alice");
+    let (_, bob_package, bob) = member("bob");
+    let (_, carol, _) = member("carol");
+    let (_, dave, _) = member("dave");
+    let founded = mimi_create_group("made-room".into(), alice.clone()).unwrap();
+    let (before, welcome, _) = mimi_add_member_commit(founded, alice.clone(), bob_package).unwrap();
+    let (bob_before, bob) =
+        mimi_process_welcome_non_atomic(welcome, bob, Vec::new(), String::new()).unwrap();
+    let (committer, _, commit) =
+        mimi_add_member_commit_appsync(before.clone(), alice.clone(), carol, Vec::new()).unwrap();
+    let (receiver, _, _) = mls_process_commit_appsync(bob_before, bob, commit.clone()).unwrap();
+    let (_, _, rival) =
+        mimi_add_member_commit_appsync(before.clone(), alice.clone(), dave, Vec::new()).unwrap();
+    Told {
+        before,
+        commit,
+        committer,
+        receiver,
+        alice,
+        rival,
+    }
+}
+
+#[test]
+fn a_group_tells_the_commit_that_made_its_epoch_from_any_other() {
+    let told = told_a_commit();
+    for state in [&told.receiver, &told.committer] {
+        let kept = state.clone();
+        assert!(commit_made_group_state(state, &told.commit).unwrap());
+        assert_eq!(&kept, state, "nothing is processed");
+        assert!(
+            !commit_made_group_state(state, &told.rival).unwrap(),
+            "another Commit for the same epoch made another group"
+        );
+    }
+    assert!(
+        !commit_made_group_state(&told.before, &told.commit).unwrap(),
+        "a Commit still to be processed made nothing yet"
+    );
+}
+
+#[test]
+fn a_group_past_the_epoch_a_commit_made_no_longer_proves_it() {
+    let told = told_a_commit();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let (_, erin, _) = crate::mimi::mimi_generate_identity("made-erin".into(), now).unwrap();
+    let (later, _, next) =
+        crate::mimi::mimi_add_member_commit_appsync(told.committer, told.alice, erin, Vec::new())
+            .unwrap();
+    assert!(!commit_made_group_state(&later, &told.commit).unwrap());
+    assert!(commit_made_group_state(&later, &next).unwrap());
+}
+
+#[test]
+fn a_commit_of_another_group_or_a_changed_or_private_one_made_nothing_here() {
+    let told = told_a_commit();
+    let (_, elsewhere) = public_commit_pair();
+    assert!(!commit_made_group_state(&told.receiver, &elsewhere).unwrap());
+    // The membership tag ends the message (its length byte and 32 bytes), and the confirmation tag is the 32 bytes
+    // before it.
+    let mut changed = told.commit.clone();
+    let at = changed.len() - 34;
+    changed[at] ^= 1;
+    assert!(!commit_made_group_state(&told.receiver, &changed).unwrap());
+    let (_, joined, _, message, private) = pair();
+    assert!(!commit_made_group_state(&joined, &private).unwrap());
+    assert!(!commit_made_group_state(&joined, &message).unwrap());
+    let mut trailing = told.commit.clone();
+    trailing.push(0);
+    for bytes in [
+        vec![],
+        trailing,
+        vec![0; crate::mls::MAX_MLS_WIRE_BYTES + 1],
+    ] {
+        assert!(commit_made_group_state(&told.receiver, &bytes).is_err());
+    }
+    assert!(commit_made_group_state(b"invalid", &told.commit).is_err());
+}

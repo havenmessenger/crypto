@@ -1,5 +1,6 @@
 //! Read-only MLS framing and local group metadata, without decrypting or advancing state.
 
+use openmls::messages::ConfirmationTag;
 use openmls::prelude::{
     ContentType, GroupContext, GroupId, MlsGroupJoinConfig, MlsMessageIn, ProtocolMessage,
     WireFormat,
@@ -124,10 +125,8 @@ impl Drop for InspectionProvider {
     }
 }
 
-/// Read metadata from an existing serialized group without processing any message.
-/// The caller's bytes are borrowed unchanged; copied provider storage is wiped on drop.
-/// Missing or corrupt context/configuration and inconsistent group identities are errors.
-pub fn inspect_group_state(bytes: &[u8]) -> anyhow::Result<GroupStateMetadata> {
+/// The group a serialized state holds, its storage in a scratch provider that is wiped when dropped.
+fn stored_group(bytes: &[u8]) -> anyhow::Result<(GroupId, InspectionProvider)> {
     let mut state: super::GroupState = serde_json::from_slice(bytes)
         .map_err(|_| anyhow::anyhow!("Invalid local MLS group state"))?;
     let group_id = GroupId::from_slice(&state.group_id);
@@ -139,6 +138,52 @@ pub fn inspect_group_state(bytes: &[u8]) -> anyhow::Result<GroupStateMetadata> {
         .write()
         .map_err(|_| anyhow::anyhow!("Local MLS inspection storage is unavailable"))? =
         std::mem::take(&mut state.storage_map).into_iter().collect();
+    Ok((group_id, provider))
+}
+
+/// Whether `commit` is the public Commit that made the epoch the serialized group is at: it names this group, starts the
+/// epoch before the group's, and carries the confirmation tag the group holds for its own epoch. The tag is a MAC under
+/// that epoch's key over the transcript that ends with the Commit, so another Commit for the same epoch carries another.
+///
+/// A member that is given a Commit again learns from this that it already holds the result, without a record of its own:
+/// MLS cannot process a Commit twice. `false` proves nothing: a private Commit's tag is encrypted, and a group keeps no
+/// tag of an epoch it has left. Nothing is processed and the caller's bytes are unchanged. Malformed input is an error.
+pub fn commit_made_group_state(bytes: &[u8], commit: &[u8]) -> anyhow::Result<bool> {
+    super::check_wire_size(commit, "commit_made_group_state")?;
+    let message = std::panic::catch_unwind(|| MlsMessageIn::tls_deserialize_exact(commit))
+        .map_err(|_| anyhow::anyhow!("Invalid MLS message framing"))?
+        .map_err(|_| anyhow::anyhow!("Invalid MLS message framing"))?;
+    let Ok(ProtocolMessage::PublicMessage(message)) = ProtocolMessage::try_from(message) else {
+        return Ok(false);
+    };
+    let Some(carried) = message.confirmation_tag() else {
+        return Ok(false);
+    };
+    let (group_id, provider) = stored_group(bytes)?;
+    // Provider deserialization can panic on corrupt local metadata.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let context: GroupContext = provider
+            .0
+            .storage()
+            .group_context(&group_id)?
+            .ok_or_else(|| anyhow::anyhow!("Local MLS group context is missing"))?;
+        let held: ConfirmationTag = provider
+            .0
+            .storage()
+            .confirmation_tag(&group_id)?
+            .ok_or_else(|| anyhow::anyhow!("Local MLS confirmation tag is missing"))?;
+        Ok(message.group_id() == context.group_id()
+            && message.epoch().as_u64().checked_add(1) == Some(context.epoch().as_u64())
+            && carried == &held)
+    }))
+    .map_err(|_| anyhow::anyhow!("Invalid local MLS group metadata"))?
+}
+
+/// Read metadata from an existing serialized group without processing any message.
+/// The caller's bytes are borrowed unchanged; copied provider storage is wiped on drop.
+/// Missing or corrupt context/configuration and inconsistent group identities are errors.
+pub fn inspect_group_state(bytes: &[u8]) -> anyhow::Result<GroupStateMetadata> {
+    let (group_id, provider) = stored_group(bytes)?;
     // Provider deserialization can panic on corrupt local metadata. Inspection is read-only,
     // so reject that snapshot without exposing an unwind to the caller's receive loop.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -5,6 +5,9 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `mls::inspection::commit_made_group_state` says whether a public Commit is the one that made the epoch a group is at,
+  from the confirmation tag both carry. A member that is given a Commit again learns from it that it already holds the
+  result, which MLS cannot process twice. It reads only. No existing function or format changes.
 - A new feature, `test-helpers`, off by default and for tests only, makes a Commit that names an external sender in a
   group (`mimi::test_commits`). MLS takes such a Commit, so a consumer whose rooms take no external sender has to refuse
   it, and needs one to test that with. No existing function or format changes.
