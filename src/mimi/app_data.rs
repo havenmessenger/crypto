@@ -569,12 +569,72 @@ pub fn mimi_commit_renewing_own_leaf_removing_leaves(
     resolve: Resolve<'_>,
     authenticated_data: Vec<u8>,
 ) -> anyhow::Result<MimiCommitBundle> {
-    use crate::credential::{is_valid_mimi_successor, read, MemberCredential};
     let opened = open_group(group_state_bytes, bundle_bytes)?;
     anyhow::ensure!(
         !removed_leaves.is_empty(),
         "the commit names no leaf to remove"
     );
+    renewing_own_leaf(
+        opened,
+        credential,
+        removed_leaves,
+        Renewal::Any,
+        resolve,
+        authenticated_data,
+    )
+}
+
+/// A commit in which a `did_webvh` member's device renews its own leaf's credential to `credential`, the member's newer
+/// log, and changes nothing else. The room's record of heads rises to the newer log with it, so after it no leaf whose
+/// credential branches off an older entry of the log comes in (draft-atwood-mls-didwebvh-credential §Group Consistency
+/// Rules). It is for a newer log that still authorizes every leaf the member holds in the room; one that drops a leaf the
+/// room holds is renewed by [`mimi_commit_renewing_own_leaf_removing_leaves`], with that leaf's removal. The committer
+/// keeps its signature key; the bundle it holds is not changed. The Commit carries an `UpdatePath`, which is what renews
+/// the leaf.
+///
+/// # Errors
+/// When `credential` carries no newer log than the committer's leaf, since the commit would then renew only its keys; when
+/// another leaf of the member that the newer log does not authorize would stay; and otherwise as
+/// [`mimi_commit_renewing_own_leaf_removing_leaves`], apart from naming no leaf to remove.
+#[cfg(feature = "did-webvh")]
+pub fn mimi_commit_renewing_own_leaf(
+    group_state_bytes: Vec<u8>,
+    bundle_bytes: Vec<u8>,
+    credential: Vec<u8>,
+    resolve: Resolve<'_>,
+    authenticated_data: Vec<u8>,
+) -> anyhow::Result<MimiCommitBundle> {
+    renewing_own_leaf(
+        open_group(group_state_bytes, bundle_bytes)?,
+        credential,
+        Vec::new(),
+        Renewal::NewerLog,
+        resolve,
+        authenticated_data,
+    )
+}
+
+/// Which credentials a renewal of the committer's own leaf takes.
+#[cfg(feature = "did-webvh")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Renewal {
+    /// Any valid successor of the leaf's own.
+    Any,
+    /// Only one whose log is longer than the leaf's own.
+    NewerLog,
+}
+
+/// The body of [`mimi_commit_renewing_own_leaf`] and [`mimi_commit_renewing_own_leaf_removing_leaves`].
+#[cfg(feature = "did-webvh")]
+fn renewing_own_leaf(
+    opened: crate::mls::pending::OpenedGroup,
+    credential: Vec<u8>,
+    removed_leaves: Vec<(u32, Vec<u8>)>,
+    renewal: Renewal,
+    resolve: Resolve<'_>,
+    authenticated_data: Vec<u8>,
+) -> anyhow::Result<MimiCommitBundle> {
+    use crate::credential::{is_valid_mimi_successor, read, MemberCredential};
     let leaves = exact_leaves(&opened, &removed_leaves)?;
     let own = opened
         .group
@@ -590,6 +650,16 @@ pub fn mimi_commit_renewing_own_leaf_removing_leaves(
         anyhow::bail!("the committer's leaf is not a did_webvh member's");
     };
     let log = member.into_log();
+    if renewal == Renewal::NewerLog {
+        let held = match read(own.credential(), key) {
+            Some(MemberCredential::DidWebvh(held)) => held.into_log().version_ids().len(),
+            _ => anyhow::bail!("the committer's leaf is not a did_webvh member's"),
+        };
+        anyhow::ensure!(
+            log.version_ids().len() > held,
+            "the credential carries no newer log than the committer's own"
+        );
+    }
     for (leaf_index, removed_key) in &removed_leaves {
         let same_member = opened
             .group

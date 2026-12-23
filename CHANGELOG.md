@@ -5,6 +5,11 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- With `did-webvh`, `mimi_commit_renewing_own_leaf` makes a Commit in which a member's device renews its own leaf to the
+  member's newer log and removes nothing, with the room's record of heads raised to that log: for a newer log that
+  still authorizes every leaf the member holds in the room. After it a leaf whose log branches off an older entry is
+  refused. It refuses a credential that carries no newer log than the leaf's own. `mimi_commit_renewing_own_leaf_removing_leaves`
+  is unchanged and still refuses a Commit that removes nothing. No existing function or format changes.
 - `mls::inspection::commit_made_group_state` says whether a public Commit is the one that made the epoch a group is at,
   from the confirmation tag both carry. A member that is given a Commit again learns from it that it already holds the
   result, which MLS cannot process twice. It reads only. No existing function or format changes.
