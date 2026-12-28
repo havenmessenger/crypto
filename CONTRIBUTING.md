@@ -22,6 +22,11 @@ Please also follow our [Code of Conduct](CODE_OF_CONDUCT.md).
    [Developer Certificate of Origin](https://developercertificate.org/)) - GPG-signing is welcome
    too but not required.
 
+## How a change lands
+We don't merge pull requests on GitHub. A maintainer rebases an accepted change onto `main`, and it lands once every check
+passes on that exact commit. Your commits keep you as their author, and your sign-off if they have one; their hashes change
+with the rebase. We then close the pull request with a link to the commit on `main`.
+
 ## License
 By contributing you agree your contributions are licensed under
 [AGPL-3.0-or-later](LICENSE).
