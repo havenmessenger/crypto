@@ -7,10 +7,9 @@ use mls_didwebvh::CodePoints;
 use openmls::prelude::{BasicCredential, Credential, CredentialType};
 
 use super::fixtures::{append_naming, appended, device, log, of};
-use super::is_read_type_under;
 use crate::credential::{
     is_same_user, is_valid_fleet_successor, is_valid_mimi_successor, is_valid_successor, read,
-    MemberCredential, SuccessorRule,
+    DidWebvhType, MemberCredential, SuccessorRule,
 };
 
 const ALICE: &str = "mimi://example.com/u/alice";
@@ -63,17 +62,25 @@ fn a_did_webvh_credential_whose_content_does_not_verify_names_no_member() {
     assert_eq!(read(&empty, &device(10)), None);
 }
 
+/// The two numbers, as text: a leaf carries them on the wire, so neither may move with a dependency's default.
 #[test]
-fn only_the_configured_credential_type_is_read_as_did_webvh() {
-    let default = CodePoints::DEFAULT.credential_type();
-    assert!(is_read_type_under(default, Some(CodePoints::DEFAULT)));
-    assert!(
-        !is_read_type_under(default, None),
-        "a process that reads no did_webvh"
-    );
-    let other = CodePoints::new(0xF00D, 0xF013).unwrap();
-    assert!(!is_read_type_under(default, Some(other)));
-    assert!(is_read_type_under(0xF00D, Some(other)));
+fn a_did_webvh_credential_is_read_under_both_types_and_under_no_other() {
+    assert_eq!(DidWebvhType::ALL.map(DidWebvhType::code), [0x0008, 0xF013]);
+    let alice = of(&log("alice", 1, &[device(10)], &[ALICE]));
+    let (content, key) = (alice.serialized_content(), device(10));
+    for known in DidWebvhType::ALL {
+        assert_eq!(DidWebvhType::of(known.code()), Some(known));
+        let credential = Credential::new(known.into(), content.to_vec());
+        assert!(
+            matches!(read(&credential, &key), Some(MemberCredential::DidWebvh(_))),
+            "PLANT-READ-BOTH-TYPES: {known:?}"
+        );
+    }
+    for other in [0x0000, 0x0002, 0x0007, 0x0009, 0xF012, 0xF014] {
+        assert_eq!(DidWebvhType::of(other), None);
+        let credential = Credential::new(CredentialType::Other(other), content.to_vec());
+        assert_eq!(read(&credential, &key), None, "{other:#06x}");
+    }
 }
 
 #[test]
@@ -121,6 +128,32 @@ fn the_mimi_uri_is_the_one_mimi_entry_of_also_known_as() {
         None,
         "two mimi: entries name no user"
     );
+}
+
+/// Under every rule, a leaf keeps the type of its credential: with the same log and with a longer one, in both directions.
+#[test]
+fn no_rule_lets_a_renewal_change_the_credentials_type() {
+    let v1 = log("alice", 1, &[device(10)], &[ALICE]);
+    let v2 = appended(&v1, 1, &[device(10)]);
+    let under = |log: &mls_didwebvh::controller::DidLog, known: DidWebvhType| {
+        Credential::new(known.into(), of(log).serialized_content().to_vec())
+    };
+    for before in DidWebvhType::ALL {
+        for after in DidWebvhType::ALL {
+            for newer in [&v1, &v2] {
+                assert_eq!(
+                    rules(
+                        &under(&v1, before),
+                        &device(10),
+                        &under(newer, after),
+                        &device(10)
+                    ),
+                    [before == after; 3],
+                    "PLANT-SUCCESSOR-TYPE: {before:?} to {after:?}"
+                );
+            }
+        }
+    }
 }
 
 /// The three rules' answers for a renewal from `old` (with `old_key`) to `new` (with `new_key`): the credential rule,

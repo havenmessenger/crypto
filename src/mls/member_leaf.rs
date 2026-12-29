@@ -45,65 +45,62 @@ pub(crate) mod app_data {
     use super::super::carrier_binding::{encode_bindings, CARRIER_BINDING_COMPONENT};
     use super::super::IdentityBundle;
     use super::{CarrierBinding, MemberLeaf};
-    use crate::credential::{did_webvh_points, read, MemberCredential};
+    use crate::credential::{read, DidWebvhType, MemberCredential};
 
-    /// The `did_webvh` credential type this build reads, or a refusal when the code points are turned off.
-    pub fn did_webvh_type() -> anyhow::Result<CredentialType> {
-        let points = did_webvh_points().ok_or_else(|| {
-            anyhow::anyhow!("did_webvh credentials are not read in this deployment")
-        })?;
-        Ok(CredentialType::Other(points.credential_type()))
+    use crate::mimi::app_data::{LeafParts, ROOM_CREDENTIALS, ROOM_EXTENSIONS, ROOM_PROPOSALS};
+
+    /// The credential types every app data room requires, and `did_webvh` under each of `types`.
+    fn credentials_with(types: &[DidWebvhType]) -> Vec<CredentialType> {
+        let did_webvh = types.iter().copied().map(CredentialType::from);
+        ROOM_CREDENTIALS.iter().copied().chain(did_webvh).collect()
     }
 
-    use crate::mimi::app_data::{ROOM_CREDENTIALS, ROOM_EXTENSIONS, ROOM_PROPOSALS};
-
-    /// The credential types a member's group needs a joiner to support: those every app data room requires, and the
-    /// `did_webvh` type this build reads, which its members' leaves carry.
-    fn member_credentials() -> anyhow::Result<Vec<CredentialType>> {
-        let mut credentials = ROOM_CREDENTIALS.to_vec();
-        credentials.push(did_webvh_type()?);
-        Ok(credentials)
-    }
-
-    /// What a member leaf advertises: the app data room's capabilities, and the `did_webvh` credential type.
-    pub fn member_capabilities() -> anyhow::Result<Capabilities> {
-        Ok(Capabilities::new(
+    /// What a member leaf advertises, whichever type its own credential is: the app data room's capabilities, and both
+    /// `did_webvh` credential types.
+    pub fn member_capabilities() -> Capabilities {
+        Capabilities::new(
             None,
             Some(&[crate::suite_policy::mls_generation_suite()]),
             Some(&ROOM_EXTENSIONS),
             Some(&ROOM_PROPOSALS),
-            Some(&member_credentials()?),
-        ))
+            Some(&credentials_with(&DidWebvhType::ALL)),
+        )
     }
 
-    /// What a `KeyPackage` must support to join a member's group, as a TLS-encoded `RequiredCapabilities` extension:
-    /// what the group requires of every member (the app data dictionary, `AppDataUpdate` and the Basic credential type),
-    /// and the `did_webvh` credential type its members' leaves carry (the type this build reads). A request for another
-    /// user's `KeyPackage` names it, so the user's provider answers with one the group can add. Refused when `did_webvh`
-    /// credentials are not read in this deployment.
-    pub fn member_required_capabilities() -> anyhow::Result<Vec<u8>> {
+    /// What a `KeyPackage` must support to join a member's group whose `did_webvh` leaves carry `in_group`, as a
+    /// TLS-encoded `RequiredCapabilities` extension: what the group requires of every member (the app data dictionary,
+    /// `AppDataUpdate` and the Basic credential type), and that type alone, so another provider that knows only it can
+    /// answer. A request for another user's `KeyPackage` names it, so the user's provider answers with one the group
+    /// can add.
+    pub fn member_required_capabilities(in_group: DidWebvhType) -> anyhow::Result<Vec<u8>> {
         use openmls::prelude::tls_codec::Serialize as _;
         RequiredCapabilitiesExtension::new(
             &ROOM_EXTENSIONS,
             &ROOM_PROPOSALS,
-            &member_credentials()?,
+            &credentials_with(&[in_group]),
         )
         .tls_serialize_detached()
         .map_err(|e| anyhow::anyhow!("the required capabilities do not encode: {e:?}"))
     }
 
-    /// The credential an app data room's leaf for `identity` carries: its member credential when it has one, otherwise
-    /// the Basic credential `user_id` names.
-    pub fn app_data_credential(identity: &IdentityBundle) -> anyhow::Result<CredentialWithKey> {
-        let signature_key = SignaturePublicKey::from(identity.public_key_bytes.clone());
-        let credential = match &identity.member {
-            Some(member) => Credential::new(did_webvh_type()?, member.credential.clone()),
-            None => BasicCredential::new(identity.user_id.clone().into_bytes()).into(),
+    /// A member leaf for `identity`, whose credential is of type `carried`: the credential, and the leaf's capabilities
+    /// and extensions. Refused with [`NO_MEMBER_LEAF`] for a bundle that holds none.
+    pub fn member_leaf_as(
+        identity: &IdentityBundle,
+        carried: DidWebvhType,
+    ) -> anyhow::Result<(CredentialWithKey, LeafParts)> {
+        let member = identity
+            .member
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!(NO_MEMBER_LEAF))?;
+        let credential = CredentialWithKey {
+            credential: Credential::new(carried.into(), member.credential.clone()),
+            signature_key: SignaturePublicKey::from(identity.public_key_bytes.clone()),
         };
-        Ok(CredentialWithKey {
+        Ok((
             credential,
-            signature_key,
-        })
+            (member_capabilities(), member_leaf_extensions(member)?),
+        ))
     }
 
     #[cfg(test)]
@@ -117,16 +114,13 @@ pub(crate) mod app_data {
     /// ([`crate::mimi::app_components::MIMI_ROOM_COMPONENTS`]), the `did_webvh_heads` record, which a client that lists
     /// the `did_webvh` credential type MUST list (draft-atwood-mls-didwebvh-credential §The Heads Component), the
     /// carrier binding, and the components `member` names for its application; with one GREASE value.
-    fn supported_components(member: &MemberLeaf) -> anyhow::Result<Vec<u16>> {
+    fn supported_components(member: &MemberLeaf) -> Vec<u16> {
         use crate::mimi::didwebvh_rules::heads_component;
-        let heads = heads_component().ok_or_else(|| {
-            anyhow::anyhow!("did_webvh credentials are not read in this deployment")
-        })?;
-        Ok(crate::mimi::app_components::leaf_components(
-            [heads, CARRIER_BINDING_COMPONENT]
+        crate::mimi::app_components::leaf_components(
+            [heads_component(), CARRIER_BINDING_COMPONENT]
                 .into_iter()
                 .chain(member.components.iter().copied()),
-        ))
+        )
     }
 
     /// The leaf extensions an app data room's leaf for `identity` carries, for a member leaf: the carrier bindings, the
@@ -145,7 +139,7 @@ pub(crate) mod app_data {
         if listed {
             dictionary.insert(
                 APP_COMPONENTS,
-                encode_component_ids(&supported_components(member)?)?,
+                encode_component_ids(&supported_components(member))?,
             );
             dictionary.insert(SAFE_AAD, leaf_safe_aad()?);
         }
@@ -161,9 +155,6 @@ pub(crate) mod app_data {
     #[must_use]
     pub fn leaf_names_heads(leaf: &LeafNode) -> bool {
         use crate::mimi::didwebvh_rules::{component_ids, heads_component, APP_COMPONENTS};
-        let Some(heads) = heads_component() else {
-            return false;
-        };
         leaf.extensions()
             .app_data_dictionary()
             .and_then(|dictionary| {
@@ -172,7 +163,7 @@ pub(crate) mod app_data {
                     .get(&APP_COMPONENTS)
                     .and_then(component_ids)
             })
-            .is_some_and(|ids| ids.contains(&heads))
+            .is_some_and(|ids| ids.contains(&heads_component()))
     }
 
     /// [`leaf_names_heads`] for the leaf of the `KeyPackage` `key_package`, read from its bytes: false when it does not
@@ -272,7 +263,7 @@ pub(crate) mod app_data {
     /// `bundle_bytes` as a member leaf's bundle: its leaves carry `credential` (a `did_webvh` credential's content) and
     /// `bindings`. Refused unless the credential's log verifies and authorizes the bundle's signature key, and at least
     /// one binding is given. The bundle's `KeyPackage`s are unchanged: a member publishes new ones with
-    /// `mimi_add_key_packages`, which builds them as member leaves.
+    /// `mimi_add_member_key_packages`, which builds them as member leaves.
     pub fn set_member_leaf(
         bundle_bytes: Vec<u8>,
         credential: Vec<u8>,
@@ -285,7 +276,8 @@ pub(crate) mod app_data {
             !bindings.is_empty(),
             "a member leaf is carried by at least one device"
         );
-        let read_as = Credential::new(did_webvh_type()?, credential.clone());
+        // The log is judged, which is the same under either type.
+        let read_as = Credential::new(DidWebvhType::Suggested.into(), credential.clone());
         anyhow::ensure!(
             matches!(
                 read(&read_as, &identity.public_key_bytes),
@@ -339,13 +331,15 @@ pub(crate) mod app_data {
     /// A new MIMI room's group, created by the member leaf `bundle_bytes` holds: an app data room
     /// (`mimi_create_group_app_data`) holding the `did_webvh_heads` record, with the creator's log head
     /// ([`crate::mimi::didwebvh_rules::founding_components`]), and naming it in its `app_components`, so the group meets
-    /// the credential's group rules from its first epoch. Refused with [`NO_MEMBER_LEAF`] for a bundle without a member leaf, and when
+    /// the credential's group rules from its first epoch. The creator's credential is of type `carried`, which every
+    /// member added later has to list. Refused with [`NO_MEMBER_LEAF`] for a bundle without a member leaf, and when
     /// the member's credential does not verify or authorize the bundle's signature key.
     pub fn mimi_create_member_group(
         group_id: String,
         bundle_bytes: Vec<u8>,
+        carried: DidWebvhType,
     ) -> anyhow::Result<Vec<u8>> {
-        mimi_create_member_group_with(group_id, bundle_bytes, Vec::new())
+        mimi_create_member_group_with(group_id, bundle_bytes, carried, Vec::new())
     }
 
     /// Why a group is not created with the components given: one of them has the id of the `did_webvh_heads` record,
@@ -362,16 +356,19 @@ pub(crate) mod app_data {
     pub fn mimi_create_member_group_with(
         group_id: String,
         bundle_bytes: Vec<u8>,
+        carried: DidWebvhType,
         components: Vec<(u16, Vec<u8>)>,
     ) -> anyhow::Result<Vec<u8>> {
-        mimi_create_member_group_with_id(group_id.into_bytes(), bundle_bytes, components)
+        mimi_create_member_group_with_id(group_id.into_bytes(), bundle_bytes, carried, components)
     }
 
     /// [`mimi_create_member_group_with`], with the group id given as bytes, for a group whose id another provider
     /// chose: an MLS group id is opaque (RFC 9420 §8.1) and need not be UTF-8.
+    #[allow(clippy::needless_pass_by_value)] // the same owned arguments as its two forms above
     pub fn mimi_create_member_group_with_id(
         group_id: Vec<u8>,
         bundle_bytes: Vec<u8>,
+        carried: DidWebvhType,
         components: Vec<(u16, Vec<u8>)>,
     ) -> anyhow::Result<Vec<u8>> {
         let bundle_bytes = Zeroizing::new(bundle_bytes);
@@ -381,7 +378,7 @@ pub(crate) mod app_data {
             .member
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!(NO_MEMBER_LEAF))?;
-        let read_as = Credential::new(did_webvh_type()?, member.credential.clone());
+        let read_as = Credential::new(carried.into(), member.credential.clone());
         let Some(MemberCredential::DidWebvh(credential)) =
             read(&read_as, &identity.public_key_bytes)
         else {
@@ -397,11 +394,8 @@ pub(crate) mod app_data {
             );
             all.push((id, value));
         }
-        crate::mimi::app_data::mimi_create_group_app_data_with_id(
-            group_id,
-            bundle_bytes.to_vec(),
-            all,
-        )
+        let leaf = member_leaf_as(&identity, carried)?;
+        crate::mimi::app_data::create_group_with_leaf(&group_id, identity, leaf, &all)
     }
 }
 
@@ -443,14 +437,14 @@ pub fn group_member_leaves(group_state_bytes: &[u8]) -> anyhow::Result<Vec<Group
 }
 
 #[cfg(feature = "did-webvh")]
-pub(crate) use app_data::{app_data_credential, member_capabilities, member_leaf_extensions};
-#[cfg(feature = "did-webvh")]
 pub use app_data::{
     carried_key_package_count, carrier_bindings, key_package_carrier_bindings,
     key_package_names_heads, leaf_names_heads, member_components, member_required_capabilities,
     mimi_create_member_group, mimi_create_member_group_with, mimi_create_member_group_with_id,
     set_member_components, set_member_leaf, COMPONENT_ID_TAKEN, NO_MEMBER_LEAF,
 };
+#[cfg(feature = "did-webvh")]
+pub(crate) use app_data::{member_capabilities, member_leaf_as};
 
 #[cfg(all(test, feature = "did-webvh"))]
 #[path = "member_leaf_tests.rs"]

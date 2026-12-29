@@ -8,10 +8,11 @@ use openmls_rust_crypto::OpenMlsRustCrypto;
 
 use super::*;
 use crate::credential::did_webvh_log::create_member_log;
-use crate::credential::did_webvh_points;
 use crate::credential::didwebvh_controller::DidLog;
+use crate::credential::DidWebvhType;
 use crate::mimi::app_data::{
-    mimi_add_key_packages, mimi_create_group_app_data, mimi_generate_identity_app_data,
+    mimi_add_key_packages, mimi_add_member_key_packages, mimi_create_group_app_data,
+    mimi_generate_identity_app_data,
 };
 use crate::mls::carrier_binding::{CarrierBinding, CARRIER_BINDING_COMPONENT};
 use crate::reader_seal::derive_reader_keypair;
@@ -73,6 +74,18 @@ pub(crate) fn member_named(
     (bundle, member, log, binding)
 }
 
+/// A room founded by the member leaf `bundle` holds with `components` and nothing beside them, as no function outside the
+/// tests founds one: without the heads record, unless `components` brings it.
+pub(crate) fn founded_by_member(
+    group_id: &str,
+    bundle: &[u8],
+    components: Vec<(u16, Vec<u8>)>,
+) -> anyhow::Result<Vec<u8>> {
+    let identity: IdentityBundle = serde_json::from_slice(bundle).unwrap();
+    let leaf = member_leaf_as(&identity, DidWebvhType::Suggested)?;
+    crate::mimi::app_data::create_group_with_leaf(group_id.as_bytes(), identity, leaf, &components)
+}
+
 /// A bundle without a member leaf writes no member, and its KeyPackages carry no member's extension: their app data
 /// dictionary holds the `app_components` and `safe_aad` lists alone, no carrier binding. Its credential is Basic, and
 /// it advertises what a member leaf does, the `did_webvh` credential type included, so it can be in a member's room.
@@ -101,7 +114,7 @@ fn a_basic_bundle_builds_a_basic_leaf() {
         ],
         "PLANT-MEMBER-LEAF-BASIC: a Basic leaf carries more than its app_components and safe_aad lists"
     );
-    assert_eq!(leaf.capabilities(), &member_capabilities().unwrap());
+    assert_eq!(leaf.capabilities(), &member_capabilities());
     assert_eq!(leaf.credential().credential_type(), CredentialType::Basic);
 }
 
@@ -112,9 +125,10 @@ fn a_member_leafs_key_package_carries_its_credential_and_bindings() {
     let device = SigningKey::from_bytes(&[3; 32]);
     let (_, member, log, binding) = member(&device);
     let scid = log.verified().scid().to_owned();
-    let (_, added) = mimi_add_key_packages(member, 1, false, now()).unwrap();
+    let (_, added) =
+        mimi_add_member_key_packages(member, 1, false, now(), DidWebvhType::Suggested).unwrap();
     let leaf = key_package(&added[0]).leaf_node().clone();
-    let did_webvh = CredentialType::Other(did_webvh_points().unwrap().credential_type());
+    let did_webvh = CredentialType::from(DidWebvhType::Suggested);
     assert_eq!(leaf.credential().credential_type(), did_webvh);
     assert!(leaf.capabilities().credentials().contains(&did_webvh));
     assert!(leaf
@@ -137,7 +151,7 @@ fn a_member_leafs_key_package_carries_its_credential_and_bindings() {
 fn a_member_leafs_group_holds_its_bindings_and_requires_nothing_of_them() {
     let device = SigningKey::from_bytes(&[3; 32]);
     let (_, member, _, binding) = member(&device);
-    let state = mimi_create_group_app_data("room".to_owned(), member.clone(), Vec::new()).unwrap();
+    let state = founded_by_member("room", &member, Vec::new()).unwrap();
     let opened = crate::mls::pending::open_group(state, member).unwrap();
     let own = opened.group.own_leaf_node().unwrap();
     assert_eq!(carrier_bindings(own).unwrap(), vec![binding]);
@@ -199,7 +213,7 @@ fn a_plain_room_or_a_plain_key_package_refuses_a_member_leaf() {
 fn a_member_leafs_own_update_keeps_its_bindings() {
     let device = SigningKey::from_bytes(&[3; 32]);
     let (_, member, _, binding) = member(&device);
-    let state = mimi_create_group_app_data("room".to_owned(), member.clone(), Vec::new()).unwrap();
+    let state = founded_by_member("room", &member, Vec::new()).unwrap();
     let mut opened = crate::mls::pending::open_group(state, member).unwrap();
     let before = opened.group.own_leaf_node().unwrap().clone();
     let _ = opened
@@ -239,18 +253,19 @@ fn a_receiver_reads_the_senders_carrier_bindings_from_its_leaf() {
     let (_, member, log, binding) = member(&device);
     let bob_device = SigningKey::from_bytes(&[4; 32]);
     let (_, bob, _, bob_binding) = member_named("bob", &bob_device);
-    let (bob, added) = mimi_add_key_packages(bob, 1, false, now()).unwrap();
+    let (bob, added) =
+        mimi_add_member_key_packages(bob, 1, false, now(), DidWebvhType::Suggested).unwrap();
     let bob_key_package = added[0].clone();
     // A room with did_webvh members keeps the record of their heads, named in its app components (step 3's rules).
-    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let heads = crate::mimi::didwebvh_rules::heads_component();
     let mut record = mls_didwebvh::DidWebvhHeads::new();
     record.insert(mls_didwebvh::DidWebvhHead::from_log(log.verified()));
     let mut named = vec![4u8];
     named.extend_from_slice(&crate::mimi::didwebvh_rules::APP_COMPONENTS.to_be_bytes());
     named.extend_from_slice(&heads.to_be_bytes());
-    let room = mimi_create_group_app_data(
-        "room".to_owned(),
-        member.clone(),
+    let room = founded_by_member(
+        "room",
+        &member,
         vec![
             (crate::mimi::didwebvh_rules::APP_COMPONENTS, named),
             (heads, record.encode().unwrap()),
@@ -306,7 +321,8 @@ fn a_receiver_reads_the_senders_carrier_bindings_from_its_leaf() {
 fn a_key_packages_bindings_are_read_from_its_bytes_and_only_when_it_verifies() {
     let device = SigningKey::from_bytes(&[7; 32]);
     let (basic, member, _, binding) = member(&device);
-    let (_, added) = mimi_add_key_packages(member, 1, false, now()).unwrap();
+    let (_, added) =
+        mimi_add_member_key_packages(member, 1, false, now(), DidWebvhType::Suggested).unwrap();
     assert_eq!(
         key_package_carrier_bindings(&added[0]),
         vec![binding],
@@ -341,16 +357,18 @@ fn a_member_founds_a_group_that_meets_the_credentials_rules_from_its_first_epoch
     let (_, founder, founder_log, _) = member(&device);
     let bob_device = SigningKey::from_bytes(&[9; 32]);
     let (_, bob, _, _) = member_named("bob", &bob_device);
-    let (bob, added) = mimi_add_key_packages(bob, 1, false, now()).unwrap();
-    let room = mimi_create_member_group("room".to_owned(), founder.clone())
-        .expect("a member leaf founds its group");
+    let (bob, added) =
+        mimi_add_member_key_packages(bob, 1, false, now(), DidWebvhType::Suggested).unwrap();
+    let room =
+        mimi_create_member_group("room".to_owned(), founder.clone(), DidWebvhType::Suggested)
+            .expect("a member leaf founds its group");
     let opened = crate::mls::pending::open_group(room.clone(), founder.clone()).unwrap();
     let context = opened.group.extensions();
     assert!(
         crate::mimi::didwebvh_rules::names_heads(context),
         "PLANT-MEMBER-GROUP-HEADS: the founded group's app components name the heads record"
     );
-    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let heads = crate::mimi::didwebvh_rules::heads_component();
     let record = mls_didwebvh::DidWebvhHeads::decode(
         context
             .app_data_dictionary()
@@ -425,9 +443,15 @@ fn a_members_group_founded_under_an_id_that_is_not_utf8_keeps_it_through_a_join(
 
     let (_, founder, _, _) = member(&SigningKey::from_bytes(&[61; 32]));
     let (_, bob, _, _) = member_named("bob", &SigningKey::from_bytes(&[62; 32]));
-    let (bob, added) = mimi_add_key_packages(bob, 1, false, now()).unwrap();
-    let room = mimi_create_member_group_with_id(id.clone(), founder.clone(), Vec::new())
-        .expect("a member founds a group under an id that is not UTF-8");
+    let (bob, added) =
+        mimi_add_member_key_packages(bob, 1, false, now(), DidWebvhType::Suggested).unwrap();
+    let room = mimi_create_member_group_with_id(
+        id.clone(),
+        founder.clone(),
+        DidWebvhType::Suggested,
+        Vec::new(),
+    )
+    .expect("a member founds a group under an id that is not UTF-8");
     assert_eq!(
         id_of(&room, &founder),
         id,
@@ -480,7 +504,7 @@ fn a_members_group_founded_under_an_id_that_is_not_utf8_keeps_it_through_a_join(
 fn a_bundle_without_a_member_leaf_founds_no_members_group() {
     let device = SigningKey::from_bytes(&[10; 32]);
     let (plain, _, _, _) = member(&device);
-    let refused = mimi_create_member_group("room".to_owned(), plain)
+    let refused = mimi_create_member_group("room".to_owned(), plain, DidWebvhType::Suggested)
         .err()
         .unwrap_or_else(|| {
             panic!("PLANT-MEMBER-GROUP-PLAIN: a plain bundle founded a member's group")
@@ -499,8 +523,13 @@ fn a_member_founds_a_group_with_the_components_given_beside_its_own() {
         (0x8001_u16, b"roles".to_vec()),
         (0x8002_u16, b"policy".to_vec()),
     ];
-    let room = mimi_create_member_group_with("room".to_owned(), founder.clone(), given.clone())
-        .expect("a member founds its group with the components given");
+    let room = mimi_create_member_group_with(
+        "room".to_owned(),
+        founder.clone(),
+        DidWebvhType::Suggested,
+        given.clone(),
+    )
+    .expect("a member founds its group with the components given");
     let opened = crate::mls::pending::open_group(room, founder).unwrap();
     let dictionary = opened
         .group
@@ -519,7 +548,7 @@ fn a_member_founds_a_group_with_the_components_given_beside_its_own() {
         crate::mimi::didwebvh_rules::names_heads(opened.group.extensions()),
         "PLANT-MEMBER-GROUP-WITH: the founding components stay beside the given ones"
     );
-    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let heads = crate::mimi::didwebvh_rules::heads_component();
     let record = mls_didwebvh::DidWebvhHeads::decode(dictionary.get(&heads).unwrap()).unwrap();
     assert!(record.get(founder_log.verified().scid()).is_some());
 }
@@ -530,7 +559,7 @@ fn a_member_founds_a_group_with_the_components_given_beside_its_own() {
 fn a_component_given_with_a_taken_id_founds_no_group() {
     let device = SigningKey::from_bytes(&[12; 32]);
     let (_, founder, _, _) = member(&device);
-    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let heads = crate::mimi::didwebvh_rules::heads_component();
     let cases = [
         ("the heads record", vec![(heads, b"not a record".to_vec())]),
         (
@@ -539,12 +568,17 @@ fn a_component_given_with_a_taken_id_founds_no_group() {
         ),
     ];
     for (case, components) in cases {
-        let refused = mimi_create_member_group_with("room".to_owned(), founder.clone(), components)
-            .err()
-            .unwrap_or_else(|| {
-                panic!("PLANT-MEMBER-GROUP-TAKEN-ID: a component with the id of {case} founded a group")
-            })
-            .to_string();
+        let refused = mimi_create_member_group_with(
+            "room".to_owned(),
+            founder.clone(),
+            DidWebvhType::Suggested,
+            components,
+        )
+        .err()
+        .unwrap_or_else(|| {
+            panic!("PLANT-MEMBER-GROUP-TAKEN-ID: a component with the id of {case} founded a group")
+        })
+        .to_string();
         assert_eq!(refused, COMPONENT_ID_TAKEN, "{case}");
     }
 }
@@ -567,10 +601,15 @@ fn a_member_founds_a_group_from_its_hubs_app_components() {
         (0x0027, b"policy".to_vec()),
         (0x0022, b"founder".to_vec()),
     ];
-    let room = mimi_create_member_group_with("room".to_owned(), founder.clone(), given)
-        .unwrap_or_else(|e| {
-            panic!("PLANT-MEMBER-GIVEN-REFUSED: a member's group refused its hub's app_components: {e}")
-        });
+    let room = mimi_create_member_group_with(
+        "room".to_owned(),
+        founder.clone(),
+        DidWebvhType::Suggested,
+        given,
+    )
+    .unwrap_or_else(|e| {
+        panic!("PLANT-MEMBER-GIVEN-REFUSED: a member's group refused its hub's app_components: {e}")
+    });
     let opened = crate::mls::pending::open_group(room, founder).unwrap();
     let named = opened
         .group
@@ -579,7 +618,7 @@ fn a_member_founds_a_group_from_its_hubs_app_components() {
         .and_then(|dictionary| dictionary.dictionary().get(&APP_COMPONENTS))
         .and_then(component_ids)
         .unwrap();
-    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let heads = crate::mimi::didwebvh_rules::heads_component();
     let mut expected = vec![0x0022, 0x0024, 0x0025, 0x0027, heads];
     expected.sort_unstable();
     assert_eq!(named, expected);
@@ -606,7 +645,8 @@ fn a_groups_member_leaves_carry_their_keys_and_bindings() {
     let device = SigningKey::from_bytes(&[6; 32]);
     let stranger = SigningKey::from_bytes(&[7; 32]);
     let (bundle, member, log, binding) = member(&device);
-    let state = mimi_create_member_group("room".to_owned(), member).unwrap();
+    let state =
+        mimi_create_member_group("room".to_owned(), member, DidWebvhType::Suggested).unwrap();
     let leaves = group_member_leaves(&state).expect("a member reads its group's leaves");
     assert_eq!(leaves.len(), 1);
     let leaf = &leaves[0];
@@ -643,8 +683,10 @@ fn a_basic_groups_leaves_carry_no_bindings_and_no_state_is_refused() {
 fn the_heads_component_named_publicly_is_the_one_a_member_group_is_founded_with() {
     let device = SigningKey::from_bytes(&[12; 32]);
     let (_, founder, _, _) = member(&device);
-    let state = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
-    let heads = crate::mimi::heads_component().expect("this process reads did_webvh");
+    let state =
+        mimi_create_member_group("room".to_owned(), founder.clone(), DidWebvhType::Suggested)
+            .unwrap();
+    let heads = crate::mimi::heads_component();
     assert!(
         crate::mimi::app_data::mimi_app_data_value(&state, heads)
             .unwrap()
@@ -687,11 +729,14 @@ fn meets(package: &[u8], required: &[u8]) -> bool {
 /// A KeyPackage that meets the member group's required capabilities is one the group adds.
 #[test]
 fn a_key_package_meeting_the_required_capabilities_is_added_to_a_members_group() {
-    let required = member_required_capabilities().unwrap();
+    let required = member_required_capabilities(DidWebvhType::Suggested).unwrap();
     let (_, founder, _, _) = member_named("ana", &SigningKey::from_bytes(&[8; 32]));
-    let state = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+    let state =
+        mimi_create_member_group("room".to_owned(), founder.clone(), DidWebvhType::Suggested)
+            .unwrap();
     let (_, joiner, _, _) = member_named("ben", &SigningKey::from_bytes(&[9; 32]));
-    let (_, packages) = mimi_add_key_packages(joiner, 1, false, now()).unwrap();
+    let (_, packages) =
+        mimi_add_member_key_packages(joiner, 1, false, now(), DidWebvhType::Suggested).unwrap();
     assert!(
         meets(&packages[0], &required),
         "PLANT-REQUIRED-CAPS-MET: a member's KeyPackage meets them"
@@ -719,11 +764,13 @@ fn a_basic_member_joins_a_room_a_did_webvh_member_founded_and_reads_it() {
     use crate::mls::CommitAcceptance;
 
     let (_, founder, _, _) = member_named("ana", &SigningKey::from_bytes(&[8; 32]));
-    let room = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+    let room =
+        mimi_create_member_group("room".to_owned(), founder.clone(), DidWebvhType::Suggested)
+            .unwrap();
     let (_, _, basic) = mimi_generate_identity_app_data("cal".to_owned(), now()).unwrap();
     let (basic, packages) = mimi_add_key_packages(basic, 1, false, now()).unwrap();
     assert!(
-        meets(&packages[0], &member_required_capabilities().unwrap()),
+        meets(&packages[0], &member_required_capabilities(DidWebvhType::Suggested).unwrap()),
         "PLANT-BASIC-LEAF-DIDWEBVH-TYPE: a Basic KeyPackage meets a member room's required capabilities"
     );
     let mut pending = mimi_commit_app_data_pending(
@@ -758,20 +805,21 @@ fn a_basic_member_joins_a_room_a_did_webvh_member_founded_and_reads_it() {
     assert_eq!(plaintext, b"hello");
 }
 
-/// At the default code points the encoding asks for a superset of what mimid asks KeyPackages for when it requests key
-/// material for a did_webvh room (the app data dictionary extension 0x0006, the AppDataUpdate proposal 0x0008 and the
-/// did_webvh credential type 0x0008): the Basic credential type (0x0001) as well, which a member group requires of every
-/// joiner. A change on either side shows here.
+/// The encoding asks for a superset of what mimid asks KeyPackages for when it requests key material for a did_webvh room
+/// (the app data dictionary extension 0x0006, the AppDataUpdate proposal 0x0008 and the did_webvh credential type the
+/// room uses, 0xF013 by its default): the Basic credential type (0x0001) as well, which a member group requires of
+/// every joiner. It names the group's own did_webvh type and never both, or a provider that knows one would find no
+/// KeyPackage to answer with. A change on either side shows here.
 #[test]
 fn the_required_capabilities_are_a_superset_of_mimids_ask_for_a_did_webvh_room() {
     assert_eq!(
-        did_webvh_points().unwrap().credential_type(),
-        mls_didwebvh::CodePoints::DEFAULT.credential_type(),
-        "read at the default code points"
+        member_required_capabilities(DidWebvhType::Suggested).unwrap(),
+        vec![0x02, 0x00, 0x06, 0x02, 0x00, 0x08, 0x04, 0x00, 0x01, 0x00, 0x08],
+        "PLANT-REQUIRED-CAPS-BYTES"
     );
     assert_eq!(
-        member_required_capabilities().unwrap(),
-        vec![0x02, 0x00, 0x06, 0x02, 0x00, 0x08, 0x04, 0x00, 0x01, 0x00, 0x08],
+        member_required_capabilities(DidWebvhType::PrivateUse).unwrap(),
+        vec![0x02, 0x00, 0x06, 0x02, 0x00, 0x08, 0x04, 0x00, 0x01, 0xF0, 0x13],
         "PLANT-REQUIRED-CAPS-BYTES"
     );
 }
@@ -781,11 +829,13 @@ fn the_required_capabilities_are_a_superset_of_mimids_ask_for_a_did_webvh_room()
 #[test]
 fn a_key_package_advertising_only_the_required_capabilities_is_added_to_a_members_group() {
     let required = RequiredCapabilitiesExtension::tls_deserialize_exact(
-        member_required_capabilities().unwrap(),
+        member_required_capabilities(DidWebvhType::Suggested).unwrap(),
     )
     .unwrap();
     let (_, founder, _, _) = member_named("ana", &SigningKey::from_bytes(&[13; 32]));
-    let state = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+    let state =
+        mimi_create_member_group("room".to_owned(), founder.clone(), DidWebvhType::Suggested)
+            .unwrap();
     let (_, joiner, _, _) = member_named("ben", &SigningKey::from_bytes(&[14; 32]));
     let identity: IdentityBundle = serde_json::from_slice(&joiner).unwrap();
     let member = identity.member.as_ref().unwrap();
@@ -808,7 +858,7 @@ fn a_key_package_advertising_only_the_required_capabilities_is_added_to_a_member
             &signer,
             CredentialWithKey {
                 credential: Credential::new(
-                    CredentialType::Other(did_webvh_points().unwrap().credential_type()),
+                    CredentialType::from(DidWebvhType::Suggested),
                     member.credential.clone(),
                 ),
                 signature_key: identity.public_key_bytes.clone().into(),
@@ -840,7 +890,8 @@ fn a_members_carried_packages_are_counted_and_its_base_package_is_not() {
         0,
         "PLANT-CARRIED-COUNT-BASE: the base package, which carries no binding, was counted"
     );
-    let (published, added) = mimi_add_key_packages(member, 3, false, now()).unwrap();
+    let (published, added) =
+        mimi_add_member_key_packages(member, 3, false, now(), DidWebvhType::Suggested).unwrap();
     assert_eq!(added.len(), 3);
     let held: IdentityBundle = serde_json::from_slice(&published).unwrap();
     assert_eq!(
@@ -900,7 +951,8 @@ fn a_member_leaf_lists_the_components_it_supports() {
         member_components(&member).unwrap(),
         Some(vec![0x0022, 0x0024])
     );
-    let (_, added) = mimi_add_key_packages(member, 1, false, now()).unwrap();
+    let (_, added) =
+        mimi_add_member_key_packages(member, 1, false, now(), DidWebvhType::Suggested).unwrap();
     let listed = listed_components(&added[0]);
     assert_eq!(
         listed_safe_aad(&added[0]),
@@ -909,7 +961,7 @@ fn a_member_leaf_lists_the_components_it_supports() {
     );
     for id in [
         APP_COMPONENTS,
-        heads_component().unwrap(),
+        heads_component(),
         CARRIER_BINDING_COMPONENT,
         crate::mimi::app_components::FRANK_AAD,
         crate::mimi::app_components::FRANKING_AGENT,
@@ -968,7 +1020,8 @@ fn a_package_that_lists_no_components_is_held_and_joins_but_is_not_counted() {
     let scid = log.verified().scid().to_owned();
     let carrier = device.verifying_key();
     app_data::LEAVES_LIST_NOTHING.with(|old| old.set(true));
-    let (published, old_form) = mimi_add_key_packages(member, 2, false, now()).unwrap();
+    let (published, old_form) =
+        mimi_add_member_key_packages(member, 2, false, now(), DidWebvhType::Suggested).unwrap();
     app_data::LEAVES_LIST_NOTHING.with(|old| old.set(false));
     assert!(!key_package_names_heads(&old_form[0]));
     assert_eq!(
@@ -976,7 +1029,8 @@ fn a_package_that_lists_no_components_is_held_and_joins_but_is_not_counted() {
         0,
         "PLANT-OLD-FORM-COUNTED: a package that lists no components was counted as one a provider hands out"
     );
-    let (published, _) = mimi_add_key_packages(published, 1, false, now()).unwrap();
+    let (published, _) =
+        mimi_add_member_key_packages(published, 1, false, now(), DidWebvhType::Suggested).unwrap();
     assert_eq!(
         carried_key_package_count(&published, &carrier, FLEET, &scid).unwrap(),
         1
@@ -984,7 +1038,9 @@ fn a_package_that_lists_no_components_is_held_and_joins_but_is_not_counted() {
 
     // Another member adds the old-form package, fetched before its owner replaced it: the Welcome joins.
     let (_, founder, _, _) = member_named("founder", &SigningKey::from_bytes(&[16; 32]));
-    let room = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+    let room =
+        mimi_create_member_group("room".to_owned(), founder.clone(), DidWebvhType::Suggested)
+            .unwrap();
     let nothing = |_: u16, _: Option<&[u8]>, _: &[Change<'_>]| -> anyhow::Result<Option<Vec<u8>>> {
         Ok(None)
     };
@@ -1019,7 +1075,8 @@ fn a_package_carried_by_another_device_or_for_another_member_or_fleet_is_not_cou
     let device = SigningKey::from_bytes(&[12; 32]);
     let (_, member, log, _) = member(&device);
     let scid = log.verified().scid().to_owned();
-    let (published, _) = mimi_add_key_packages(member, 2, false, now()).unwrap();
+    let (published, _) =
+        mimi_add_member_key_packages(member, 2, false, now(), DidWebvhType::Suggested).unwrap();
     let other = SigningKey::from_bytes(&[13; 32]).verifying_key();
     assert_eq!(
         carried_key_package_count(&published, &other, FLEET, &scid).unwrap(),
@@ -1047,12 +1104,19 @@ fn a_package_whose_binding_component_does_not_read_is_not_counted_and_the_others
     let device = SigningKey::from_bytes(&[14; 32]);
     let (_, member, log, _) = member(&device);
     let scid = log.verified().scid().to_owned();
-    let (published, _) = mimi_add_key_packages(member, 2, false, now()).unwrap();
+    let (published, _) =
+        mimi_add_member_key_packages(member, 2, false, now(), DidWebvhType::Suggested).unwrap();
     // A bundle whose member names no binding builds leaves whose component is empty, which does not read as bindings.
     let mut unbound: IdentityBundle = serde_json::from_slice(&published).unwrap();
     unbound.member.as_mut().unwrap().bindings.clear();
-    let (mixed, added) =
-        mimi_add_key_packages(serde_json::to_vec(&unbound).unwrap(), 1, false, now()).unwrap();
+    let (mixed, added) = mimi_add_member_key_packages(
+        serde_json::to_vec(&unbound).unwrap(),
+        1,
+        false,
+        now(),
+        DidWebvhType::Suggested,
+    )
+    .unwrap();
     assert_eq!(
         carrier_bindings(key_package(&added[0]).leaf_node()),
         None,

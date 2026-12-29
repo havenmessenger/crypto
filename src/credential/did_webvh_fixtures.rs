@@ -5,10 +5,12 @@
 
 use ed25519_dalek::{Signer as _, SigningKey};
 use mls_didwebvh::controller::{DidLog, Parameters, UpdateKey};
-use mls_didwebvh::{CodePoints, DidWebvhCredential, PublicKey};
-use openmls::prelude::{Credential, CredentialType};
+use mls_didwebvh::{DidWebvhCredential, PublicKey};
+use openmls::prelude::Credential;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+
+use crate::credential::DidWebvhType;
 
 /// The Ed25519 public key whose RFC 8032 private key is `[seed; 32]`: a device key a log can authorize.
 pub(crate) fn device(seed: u8) -> PublicKey {
@@ -17,12 +19,9 @@ pub(crate) fn device(seed: u8) -> PublicKey {
         .to_bytes()
 }
 
-/// An MLS credential of the `did_webvh` type read by default, carrying `credential`.
+/// An MLS credential of the `did_webvh` type 0x0008, carrying `credential`.
 pub(crate) fn mls_credential(credential: &DidWebvhCredential) -> Credential {
-    Credential::new(
-        CredentialType::Other(CodePoints::DEFAULT.credential_type()),
-        credential.encode().unwrap(),
-    )
+    Credential::new(DidWebvhType::Suggested.into(), credential.encode().unwrap())
 }
 
 /// The MLS credential carrying the whole of `log`.

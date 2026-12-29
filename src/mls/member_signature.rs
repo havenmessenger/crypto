@@ -11,16 +11,16 @@ use openmls_traits::signatures::Signer as _;
 use tls_codec::{Serialize as _, VLBytes};
 use zeroize::Zeroizing;
 
-use super::member_leaf::app_data::did_webvh_type;
 use super::member_leaf::NO_MEMBER_LEAF;
 use super::{IdentityBundle, MlsSigner};
-use crate::credential::{read, MemberCredential as ReadCredential};
+use crate::credential::{read, DidWebvhType, MemberCredential as ReadCredential};
 
 /// What a member leaf may sign outside MLS: one value per signature this crate makes. No label can be named any other
 /// way:
 ///
 /// ```compile_fail
-/// let _ = crypto_core::mls::member_signature::mimi_sign_as_member(Vec::new(), "LeafNodeTBS", b"");
+/// use crypto_core::{credential::DidWebvhType, mls::member_signature::mimi_sign_as_member};
+/// let _ = mimi_sign_as_member(Vec::new(), DidWebvhType::Suggested, "LeafNodeTBS", b"");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MimiSignLabel {
@@ -80,12 +80,15 @@ pub struct MemberCredential {
 /// The member leaf `identity` holds, as an MLS `Credential`, once its log verifies and authorizes the bundle's signature
 /// key. Refused with [`NO_MEMBER_LEAF`] for a bundle without a member leaf, and when the credential does not verify or
 /// does not authorize the key. Every function here that reads a member leaf reads it through this.
-fn verified_member_credential(identity: &IdentityBundle) -> anyhow::Result<Credential> {
+fn verified_member_credential(
+    identity: &IdentityBundle,
+    carried: DidWebvhType,
+) -> anyhow::Result<Credential> {
     let member = identity
         .member
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!(NO_MEMBER_LEAF))?;
-    let credential = Credential::new(did_webvh_type()?, member.credential.clone());
+    let credential = Credential::new(carried.into(), member.credential.clone());
     anyhow::ensure!(
         matches!(
             read(&credential, &identity.public_key_bytes),
@@ -103,13 +106,17 @@ fn encoded(credential: &Credential) -> anyhow::Result<Vec<u8>> {
 }
 
 /// The public values of the member leaf `bundle_bytes` holds, its signature key and its credential, for an object that
-/// names them and is signed after: it signs nothing and reads no private key. Refused as [`mimi_sign_as_member`]
+/// names them and is signed after: it signs nothing and reads no private key. The credential is of type `carried`, one
+/// the reader of the object reads. Refused as [`mimi_sign_as_member`]
 /// refuses.
-pub fn mimi_member_credential(bundle_bytes: Vec<u8>) -> anyhow::Result<MemberCredential> {
+pub fn mimi_member_credential(
+    bundle_bytes: Vec<u8>,
+    carried: DidWebvhType,
+) -> anyhow::Result<MemberCredential> {
     let bundle_bytes = Zeroizing::new(bundle_bytes);
     let identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
-    let credential = verified_member_credential(&identity)?;
+    let credential = verified_member_credential(&identity, carried)?;
     Ok(MemberCredential {
         signature_key: identity.public_key_bytes.clone(),
         credential: encoded(&credential)?,
@@ -118,16 +125,18 @@ pub fn mimi_member_credential(bundle_bytes: Vec<u8>) -> anyhow::Result<MemberCre
 
 /// Sign `content` under `label` with the member leaf `bundle_bytes` holds. Refused with [`NO_MEMBER_LEAF`] for a bundle
 /// without a member leaf, and when the member's credential does not verify or does not authorize the bundle's signature
-/// key, so a signature is only ever made by a key the member's log authorizes.
+/// key, so a signature is only ever made by a key the member's log authorizes. The credential given back is of type
+/// `carried`; the signature does not cover it.
 pub fn mimi_sign_as_member(
     bundle_bytes: Vec<u8>,
+    carried: DidWebvhType,
     label: MimiSignLabel,
     content: &[u8],
 ) -> anyhow::Result<MemberSignature> {
     let bundle_bytes = Zeroizing::new(bundle_bytes);
     let mut identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {e:?}"))?;
-    let credential = verified_member_credential(&identity)?;
+    let credential = verified_member_credential(&identity, carried)?;
     let signer = MlsSigner {
         key: Zeroizing::new(std::mem::take(&mut identity.private_key)),
         scheme: identity.signature_scheme,

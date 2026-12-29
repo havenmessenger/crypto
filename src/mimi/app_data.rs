@@ -101,7 +101,7 @@ fn resolve_component(
         return resolve_app_components(changes);
     }
     #[cfg(feature = "did-webvh")]
-    if Some(component) == super::didwebvh_rules::heads_component() {
+    if component == super::didwebvh_rules::heads_component() {
         return Ok(Some(super::didwebvh_rules::resolve_heads(before, changes)?));
     }
     resolve(component, before, changes)
@@ -148,35 +148,19 @@ pub(crate) const ROOM_CREDENTIALS: [CredentialType; 1] = [CredentialType::Basic]
 /// An app data room leaf's capabilities and leaf extensions.
 pub(crate) type LeafParts = (Capabilities, Extensions<LeafNode>);
 
-/// The credential an app data room's leaf for `identity` carries, with the leaf's capabilities and leaf extensions. A
-/// member leaf's set it apart: its `did_webvh` credential type, and its carrier bindings. A Basic leaf advertises
-/// [`mimi_app_data_capabilities`] and lists the components it supports ([`basic_leaf_parts`]).
-fn app_data_leaf(identity: &IdentityBundle) -> anyhow::Result<(CredentialWithKey, LeafParts)> {
-    #[cfg(feature = "did-webvh")]
-    {
-        let credential = crate::mls::member_leaf::app_data_credential(identity)?;
-        let leaf = match &identity.member {
-            Some(member) => (
-                crate::mls::member_leaf::member_capabilities()?,
-                crate::mls::member_leaf::member_leaf_extensions(member)?,
-            ),
-            None => basic_leaf_parts()?,
-        };
-        Ok((credential, leaf))
-    }
-    #[cfg(not(feature = "did-webvh"))]
-    {
-        crate::mls::member_leaf::refuse_member_leaf(
-            identity,
-            "an app data room without did-webvh",
-        )?;
-        let credential = CredentialWithKey {
-            credential: BasicCredential::new(identity.user_id.clone().into_bytes()).into(),
-            signature_key: SignaturePublicKey::try_from(identity.public_key_bytes.clone())
-                .map_err(|_| anyhow::anyhow!("Invalid public key bytes in stored bundle"))?,
-        };
-        Ok((credential, basic_leaf_parts()?))
-    }
+/// A Basic app data room leaf for `identity`: the credential `user_id` names, with the leaf's capabilities and leaf
+/// extensions ([`basic_leaf_parts`]). Refused for a bundle that holds a member leaf, whose `did_webvh` credential type
+/// the caller has to name; the refusal names `path`, the function that was asked.
+fn basic_leaf(
+    identity: &IdentityBundle,
+    path: &str,
+) -> anyhow::Result<(CredentialWithKey, LeafParts)> {
+    crate::mls::member_leaf::refuse_member_leaf(identity, path)?;
+    let credential = CredentialWithKey {
+        credential: BasicCredential::new(identity.user_id.clone().into_bytes()).into(),
+        signature_key: SignaturePublicKey::from(identity.public_key_bytes.clone()),
+    };
+    Ok((credential, basic_leaf_parts()?))
 }
 
 #[cfg(all(test, feature = "did-webvh"))]
@@ -189,19 +173,20 @@ thread_local! {
 /// list ([`super::app_components::basic_leaf_extensions`]).
 ///
 /// A build that reads `did_webvh` credentials makes a Basic leaf that can sit in a room whose members hold them: it
-/// supports their credential type, as a room founded by such a member requires and as every leaf must once one is
-/// added (RFC 9420 §7.2), and lists the room's `did_webvh_heads` component, as every leaf of a room naming it must
-/// (mls-extensions §5).
+/// supports their credential under either type, as every leaf must once one is added (RFC 9420 §7.2), and lists the
+/// room's `did_webvh_heads` component, as every leaf of a room naming it must (mls-extensions §5).
 pub(crate) fn basic_leaf_parts() -> anyhow::Result<LeafParts> {
     #[cfg(all(test, feature = "did-webvh"))]
     let before_heads = BASIC_LEAVES_BEFORE_HEADS.with(std::cell::Cell::get);
     #[cfg(all(not(test), feature = "did-webvh"))]
     let before_heads = false;
     #[cfg(feature = "did-webvh")]
-    if let Some(heads) = super::didwebvh_rules::heads_component().filter(|_| !before_heads) {
+    if !before_heads {
         return Ok((
-            crate::mls::member_leaf::member_capabilities()?,
-            super::app_components::basic_leaf_extensions_listing([heads])?,
+            crate::mls::member_leaf::member_capabilities(),
+            super::app_components::basic_leaf_extensions_listing([
+                super::didwebvh_rules::heads_component(),
+            ])?,
         ));
     }
     Ok((
@@ -237,7 +222,8 @@ pub fn mimi_generate_identity_app_data(
 ///
 /// It replaces the bundle's storage with the new KeyPackage's alone, so it refuses a bundle holding KeyPackages added
 /// by [`mimi_add_key_packages`]: their provider may still hand them out, and a Welcome naming one would then find
-/// nothing to open. Such an identity adds more instead.
+/// nothing to open. Such an identity adds more instead. A bundle that holds a member leaf is refused too: its
+/// `KeyPackage`s are made by `mimi_add_member_key_packages`.
 pub fn mimi_regenerate_key_package_app_data(
     bundle_bytes: Vec<u8>,
     now_secs: i64,
@@ -274,14 +260,47 @@ pub const MAX_KEY_PACKAGES_HELD: usize = 64;
 /// `KeyPackage`s to publish.
 ///
 /// The `KeyPackage`s the identity already holds stay, since its provider may still hand them out, except those whose
-/// lifetime has ended at `now_secs`, the previous last-resort one when a new one is made, and, past
-/// [`MAX_KEY_PACKAGES_HELD`], the oldest one-time ones. A dropped `KeyPackage` leaves the bundle's storage, so it can
-/// open no Welcome.
+/// lifetime has ended at `now_secs`, the previous last-resort one of the same credential type when a new one is made,
+/// and, past [`MAX_KEY_PACKAGES_HELD`], the oldest one-time ones. A dropped `KeyPackage` leaves the bundle's storage, so
+/// it can open no Welcome.
+///
+/// For a Basic identity. A bundle that holds a member leaf is refused: `mimi_add_member_key_packages` makes its
+/// `KeyPackage`s, told which `did_webvh` credential type they carry.
 pub fn mimi_add_key_packages(
     bundle_bytes: Vec<u8>,
     count: usize,
     last_resort: bool,
     now_secs: i64,
+) -> anyhow::Result<(Vec<u8>, Vec<Vec<u8>>)> {
+    add_key_packages(bundle_bytes, count, last_resort, now_secs, |identity| {
+        basic_leaf(identity, "mimi_add_key_packages")
+    })
+}
+
+/// [`mimi_add_key_packages`] for a bundle that holds a member leaf: each new `KeyPackage`'s leaf is the member's, with
+/// its `did_webvh` credential under type `carried`, which every leaf of the group it is meant for has to list. A bundle
+/// may hold `KeyPackage`s of both types, each for groups of its own, and a last-resort one of each: a new one replaces
+/// the previous one of its own type and leaves the other's.
+#[cfg(feature = "did-webvh")]
+pub fn mimi_add_member_key_packages(
+    bundle_bytes: Vec<u8>,
+    count: usize,
+    last_resort: bool,
+    now_secs: i64,
+    carried: crate::credential::DidWebvhType,
+) -> anyhow::Result<(Vec<u8>, Vec<Vec<u8>>)> {
+    add_key_packages(bundle_bytes, count, last_resort, now_secs, |identity| {
+        crate::mls::member_leaf::member_leaf_as(identity, carried)
+    })
+}
+
+/// The body of [`mimi_add_key_packages`] and `mimi_add_member_key_packages`, which differ in the leaf `leaf_of` gives.
+fn add_key_packages(
+    bundle_bytes: Vec<u8>,
+    count: usize,
+    last_resort: bool,
+    now_secs: i64,
+    leaf_of: impl Fn(&IdentityBundle) -> anyhow::Result<(CredentialWithKey, LeafParts)>,
 ) -> anyhow::Result<(Vec<u8>, Vec<Vec<u8>>)> {
     anyhow::ensure!(
         count + usize::from(last_resort) <= MAX_KEY_PACKAGES_ADDED,
@@ -293,6 +312,7 @@ pub fn mimi_add_key_packages(
     let bundle_bytes = Zeroizing::new(bundle_bytes);
     let mut identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {:?}", e))?;
+    let (credential_with_key, leaf) = leaf_of(&identity)?;
     let provider = OpenMlsRustCrypto::default();
     *provider.storage().values.write().unwrap() =
         mem::take(&mut identity.storage_map).into_iter().collect();
@@ -311,10 +331,15 @@ pub fn mimi_add_key_packages(
         }
         Ok(())
     };
+    let carried = credential_with_key.credential.credential_type();
     let mut kept = Vec::with_capacity(held.len());
     for kpb in held {
-        let ended = kpb.key_package().life_time().not_after() <= now;
-        if ended || (last_resort && kpb.key_package().last_resort()) {
+        let package = kpb.key_package();
+        let ended = package.life_time().not_after() <= now;
+        let replaced = last_resort
+            && package.last_resort()
+            && package.leaf_node().credential().credential_type() == carried;
+        if ended || replaced {
             drop_held(&kpb)?;
         } else {
             kept.push(kpb);
@@ -325,7 +350,6 @@ pub fn mimi_add_key_packages(
         key: Zeroizing::new(identity.private_key.clone()),
         scheme: identity.signature_scheme,
     };
-    let (credential_with_key, leaf) = app_data_leaf(&identity)?;
     let mut added = Vec::with_capacity(count + usize::from(last_resort));
     for marked in std::iter::repeat_n(false, count).chain(last_resort.then_some(true)) {
         let builder = KeyPackage::builder()
@@ -381,17 +405,32 @@ pub fn mimi_create_group_app_data(
 
 /// [`mimi_create_group_app_data`], with the group id given as bytes. An MLS group id is opaque (RFC 9420 §8.1), and
 /// another provider may choose one that is not UTF-8; this creates such a group as given.
+///
+/// For a Basic identity. A bundle that holds a member leaf is refused: `mimi_create_member_group` founds its group,
+/// told which `did_webvh` credential type the founder's leaf carries, and with the record the credential's rules need.
 pub fn mimi_create_group_app_data_with_id(
     group_id: Vec<u8>,
     bundle_bytes: Vec<u8>,
     components: Vec<(u16, Vec<u8>)>,
 ) -> anyhow::Result<Vec<u8>> {
     let bundle_bytes = Zeroizing::new(bundle_bytes);
-    let mut identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
+    let identity: IdentityBundle = serde_json::from_slice(&bundle_bytes)
         .map_err(|e| anyhow::anyhow!("Invalid bundle: {:?}", e))?;
+    let leaf = basic_leaf(&identity, "mimi_create_group_app_data")?;
+    create_group_with_leaf(&group_id, identity, leaf, &components)
+}
+
+/// The body of [`mimi_create_group_app_data_with_id`] and `mimi_create_member_group_with_id`: a new app data room whose
+/// first leaf is `leaf`, signed with `identity`'s key.
+pub(crate) fn create_group_with_leaf(
+    group_id: &[u8],
+    mut identity: IdentityBundle,
+    leaf: (CredentialWithKey, LeafParts),
+    components: &[(u16, Vec<u8>)],
+) -> anyhow::Result<Vec<u8>> {
     let provider = OpenMlsRustCrypto::default();
     let mut dictionary = AppDataDictionary::new();
-    for (component, value) in &components {
+    for (component, value) in components {
         anyhow::ensure!(
             dictionary.insert(*component, value.clone()).is_none(),
             "component {component} is given twice"
@@ -399,9 +438,8 @@ pub fn mimi_create_group_app_data_with_id(
     }
     dictionary.insert(
         super::app_components::APP_COMPONENTS,
-        super::app_components::room_components(&components)?,
+        super::app_components::room_components(components)?,
     );
-    drop(components);
     let extensions = Extensions::from_vec(vec![
         Extension::AppDataDictionary(AppDataDictionaryExtension::new(dictionary)),
         Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
@@ -411,7 +449,7 @@ pub fn mimi_create_group_app_data_with_id(
         )),
     ])
     .map_err(|e| anyhow::anyhow!("Invalid group extensions: {:?}", e))?;
-    let (credential_with_key, leaf) = app_data_leaf(&identity)?;
+    let (credential_with_key, leaf) = leaf;
     let config = MlsGroupCreateConfig::builder()
         .ciphersuite(crate::suite_policy::mls_generation_suite())
         .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
@@ -431,7 +469,7 @@ pub fn mimi_create_group_app_data_with_id(
         &provider,
         &signer,
         &config,
-        GroupId::from_slice(&group_id),
+        GroupId::from_slice(group_id),
         credential_with_key,
     )
     .map_err(|e| anyhow::anyhow!("Error creating group: {:?}", e))?;
@@ -873,9 +911,7 @@ fn with_heads_update(
     renewed: Option<&Credential>,
     mut updates: Vec<(u16, Vec<u8>)>,
 ) -> anyhow::Result<Vec<(u16, Vec<u8>)>> {
-    let Some(heads) = super::didwebvh_rules::heads_component() else {
-        return Ok(updates);
-    };
+    let heads = super::didwebvh_rules::heads_component();
     anyhow::ensure!(
         updates.iter().all(|(component, _)| *component != heads),
         "the did_webvh_heads record is set by the crate, from the tree"
@@ -1334,3 +1370,7 @@ mod tests;
 #[cfg(all(test, feature = "did-webvh"))]
 #[path = "heads_naming_tests.rs"]
 mod heads_naming_tests;
+
+#[cfg(all(test, feature = "did-webvh"))]
+#[path = "did_webvh_types_tests.rs"]
+mod did_webvh_types_tests;

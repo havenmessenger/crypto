@@ -217,7 +217,7 @@ fn capabilities() -> Capabilities {
 }
 
 fn heads() -> u16 {
-    heads_component().unwrap()
+    heads_component()
 }
 
 /// An `app_components` value naming `ids`.

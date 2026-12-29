@@ -157,9 +157,10 @@ mod member {
 
     use super::super::*;
     use crate::credential::did_webvh_log::{append_member_entry, create_member_log};
+    use crate::credential::DidWebvhType;
     use crate::mimi::app_data::{
-        mimi_add_key_packages, mimi_commit_app_data_pending, mimi_generate_identity_app_data,
-        Change, MAX_KEY_PACKAGES_HELD,
+        mimi_add_member_key_packages, mimi_commit_app_data_pending,
+        mimi_generate_identity_app_data, Change, MAX_KEY_PACKAGES_HELD,
     };
     use crate::mimi::{complete_welcome, prepare_welcome_retirement};
     use crate::mls::carrier_binding::CarrierBinding;
@@ -222,7 +223,14 @@ mod member {
             credential = log.credential().unwrap().encode().unwrap();
             let binding = CarrierBinding::sign(&carrier, b"lab", log.verified().scid(), &leaf);
             bundle = set_member_leaf(bundle, credential.clone(), vec![binding]).unwrap();
-            (bundle, _) = mimi_add_key_packages(bundle, 14, round == 1, now()).unwrap();
+            (bundle, _) = mimi_add_member_key_packages(
+                bundle,
+                14,
+                round == 1,
+                now(),
+                DidWebvhType::Suggested,
+            )
+            .unwrap();
         }
         (bundle, credential.len())
     }
@@ -275,9 +283,12 @@ mod member {
             Ok(before.map(<[u8]>::to_vec))
         }
         let (_, founder, _, _) = member_named("ana", &SigningKey::from_bytes(&[8; 32]));
-        let room = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+        let room =
+            mimi_create_member_group("room".to_owned(), founder.clone(), DidWebvhType::Suggested)
+                .unwrap();
         let (_, joiner, _, _) = member_named("ben", &SigningKey::from_bytes(&[9; 32]));
-        let (joiner, added) = mimi_add_key_packages(joiner, 3, true, now()).unwrap();
+        let (joiner, added) =
+            mimi_add_member_key_packages(joiner, 3, true, now(), DidWebvhType::Suggested).unwrap();
         let mut pending = mimi_commit_app_data_pending(
             room.clone(),
             founder.clone(),

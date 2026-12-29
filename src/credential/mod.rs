@@ -31,9 +31,9 @@ pub mod didwebvh_controller;
 #[cfg(all(test, feature = "did-webvh"))]
 pub(crate) use did_webvh::fixtures;
 #[cfg(feature = "did-webvh")]
-pub use did_webvh::{configure_did_webvh, DidWebvhMember};
+pub(crate) use did_webvh::{is_did_webvh, HEADS_COMPONENT};
 #[cfg(feature = "did-webvh")]
-pub(crate) use did_webvh::{is_did_webvh, points as did_webvh_points};
+pub use did_webvh::{DidWebvhMember, DidWebvhType};
 
 /// A credential as this crate reads it, for the leaf whose signature key it was read with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +61,7 @@ fn kind(credential: &Credential) -> Option<Kind> {
     match credential.credential_type() {
         CredentialType::Basic => Some(Kind::Basic),
         #[cfg(feature = "did-webvh")]
-        CredentialType::Other(code) if did_webvh::is_read_type(code) => Some(Kind::DidWebvh),
+        CredentialType::Other(code) if DidWebvhType::of(code).is_some() => Some(Kind::DidWebvh),
         _ => None,
     }
 }
@@ -126,7 +126,9 @@ pub enum SuccessorRule {
     Mimi,
 }
 
-/// Whether a member's leaf may carry `new`, with `new_key`, in place of `old`, with `old_key`, under `rule`.
+/// Whether a member's leaf may carry `new`, with `new_key`, in place of `old`, with `old_key`, under `rule`. Under every
+/// rule the credential's type stays: the group's other leaves list the type the leaf came in with, and need not list
+/// another.
 #[must_use]
 pub fn is_valid_successor_under(
     rule: SuccessorRule,
@@ -137,6 +139,9 @@ pub fn is_valid_successor_under(
 ) -> bool {
     #[cfg(not(feature = "did-webvh"))]
     let _ = rule;
+    if old.credential_type() != new.credential_type() {
+        return false;
+    }
     match (read(old, old_key), read(new, new_key)) {
         (
             Some(MemberCredential::Basic { identity: before }),

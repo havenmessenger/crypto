@@ -2,44 +2,56 @@
 //! taken at the revision a MIMI hub reading the same credential uses, so the hub and the members validate a credential
 //! the same way.
 
-use std::sync::OnceLock;
-
-use mls_didwebvh::{CodePoints, DidWebvhCredential, VerifiedLog};
-use openmls::prelude::Credential;
+use mls_didwebvh::{DidWebvhCredential, VerifiedLog};
+use openmls::prelude::{Credential, CredentialType};
 
 use super::SuccessorRule;
 
-/// The `did_webvh` code points this process reads, as [`configure_did_webvh`] set them, or `None` when it reads no
-/// `did_webvh` credential. Unset, the `mls-didwebvh` crate's defaults are read.
-static CONFIGURED: OnceLock<Option<CodePoints>> = OnceLock::new();
-
-/// Set the `did_webvh` code points this process reads (`None`: it reads no `did_webvh` credential). Every member of a
-/// group must read the same values. Called once, before any credential is read; a second call is refused, so the
-/// reading never changes while the process runs. Without a call the crate's defaults are read.
-pub fn configure_did_webvh(points: Option<CodePoints>) -> anyhow::Result<()> {
-    CONFIGURED.set(points).map_err(|_| {
-        anyhow::anyhow!("the did_webvh code points are set once, before any credential is read")
-    })
+/// The credential types read as `did_webvh`. IANA has assigned none yet, and two values are in use. Either is read
+/// wherever a credential is, and every leaf this crate builds lists both. Which one a member's own leaf carries is the
+/// caller's to say each time one is built: MLS admits a leaf to a group only where every leaf lists the type it carries
+/// (RFC 9420 §7.3), so the group's other members decide which of the two can stand there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DidWebvhType {
+    /// 0x0008, the value draft-atwood-mls-didwebvh-credential-00 suggests.
+    Suggested,
+    /// 0xF013, of the registry's private-use range, which the draft's text after -00 has implementations use until IANA
+    /// assigns a value.
+    PrivateUse,
 }
 
-/// The `did_webvh` code points this process reads: as configured, else the crate's defaults.
-pub fn points() -> Option<CodePoints> {
-    *CONFIGURED.get().unwrap_or(&Some(CodePoints::DEFAULT))
+impl DidWebvhType {
+    /// Both, in the order a leaf lists them.
+    pub const ALL: [Self; 2] = [Self::Suggested, Self::PrivateUse];
+
+    /// The type's code.
+    #[must_use]
+    pub const fn code(self) -> u16 {
+        match self {
+            Self::Suggested => 0x0008,
+            Self::PrivateUse => 0xF013,
+        }
+    }
+
+    /// The type `code` stands for, or `None` when a credential of that type is not read as `did_webvh`.
+    #[must_use]
+    pub fn of(code: u16) -> Option<Self> {
+        Self::ALL.into_iter().find(|known| known.code() == code)
+    }
 }
 
-/// Whether `credential` is of the type this process reads as `did_webvh`, whatever it carries.
+impl From<DidWebvhType> for CredentialType {
+    fn from(known: DidWebvhType) -> Self {
+        Self::Other(known.code())
+    }
+}
+
+/// The app data component that carries the `did_webvh_heads` record: one for both credential types.
+pub const HEADS_COMPONENT: u16 = 0xF013;
+
+/// Whether `credential` is of a type read as `did_webvh`, whatever it carries.
 pub fn is_did_webvh(credential: &Credential) -> bool {
-    matches!(credential.credential_type(), openmls::prelude::CredentialType::Other(code) if is_read_type(code))
-}
-
-/// Whether `code` is the credential type this process reads as `did_webvh`.
-pub(super) fn is_read_type(code: u16) -> bool {
-    is_read_type_under(code, points())
-}
-
-/// [`is_read_type`] under `points` (`None`: no type is read as `did_webvh`).
-pub(super) fn is_read_type_under(code: u16, points: Option<CodePoints>) -> bool {
-    points.is_some_and(|points| code == points.credential_type())
+    matches!(credential.credential_type(), CredentialType::Other(code) if DidWebvhType::of(code).is_some())
 }
 
 /// A `did_webvh` credential whose log verified (§Log Verification) and whose head authorizes the signature key of the

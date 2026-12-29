@@ -95,8 +95,10 @@ mod members {
 
     use super::*;
     use crate::credential::did_webvh_log::create_member_log;
-    use crate::mimi::app_data::{mimi_create_group_app_data, mimi_generate_identity_app_data};
+    use crate::credential::DidWebvhType;
+    use crate::mimi::app_data::mimi_generate_identity_app_data;
     use crate::mls::carrier_binding::CarrierBinding;
+    use crate::mls::member_leaf::tests::founded_by_member;
     use crate::mls::member_leaf::{mimi_create_member_group, set_member_leaf};
     use crate::reader_seal::derive_reader_keypair;
 
@@ -128,7 +130,9 @@ mod members {
     #[test]
     fn a_members_group_reads_with_its_member_leaf() {
         let founder = member("founder");
-        let state = mimi_create_member_group("room".to_owned(), founder.clone()).unwrap();
+        let state =
+            mimi_create_member_group("room".to_owned(), founder.clone(), DidWebvhType::Suggested)
+                .unwrap();
         let exported = mimi_export_group_info(state, founder.clone()).unwrap();
         let read = inspect_group_info(&exported.group_info, &exported.ratchet_tree)
             .expect("a member's group meets the rules a joiner checks");
@@ -146,8 +150,7 @@ mod members {
     #[test]
     fn a_members_group_without_its_heads_record_is_refused() {
         let founder = member("founder");
-        let state =
-            mimi_create_group_app_data("room".to_owned(), founder.clone(), Vec::new()).unwrap();
+        let state = founded_by_member("room", &founder, Vec::new()).unwrap();
         let exported = mimi_export_group_info(state, founder).unwrap();
         assert!(
             inspect_group_info(&exported.group_info, &exported.ratchet_tree).is_err(),

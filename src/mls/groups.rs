@@ -112,31 +112,11 @@ pub(crate) fn regenerate_key_package_with_capabilities(
     //    bytes - same private key, same scheme, same user_id.
     let provider = OpenMlsRustCrypto::default();
 
-    #[cfg(not(feature = "did-webvh"))]
+    // Only a Basic leaf is rebuilt here. A member's KeyPackage carries a did_webvh credential whose type the caller has to
+    // name, which this path does not ask for.
+    crate::mls::member_leaf::refuse_member_leaf(&old, "a replaced KeyPackage")?;
     let public_key = SignaturePublicKey::try_from(old.public_key_bytes.clone())
         .map_err(|_| anyhow::anyhow!("Invalid public key bytes in stored bundle"))?;
-
-    // A member leaf's KeyPackage is an app data room's: it is refused here unless the caller asks for that room's
-    // capabilities, and then built with the member's credential, capabilities and carrier bindings.
-    if required_capabilities.is_none() {
-        crate::mls::member_leaf::refuse_member_leaf(&old, "a plain room's KeyPackage")?;
-    }
-    #[cfg(feature = "did-webvh")]
-    let member = match &old.member {
-        Some(member) => Some((
-            crate::mls::member_leaf::member_capabilities()?,
-            crate::mls::member_leaf::member_leaf_extensions(member)?,
-        )),
-        None => None,
-    };
-    #[cfg(not(feature = "did-webvh"))]
-    let member: Option<(Capabilities, Extensions<LeafNode>)> = {
-        crate::mls::member_leaf::refuse_member_leaf(&old, "a build without did-webvh")?;
-        None
-    };
-    #[cfg(feature = "did-webvh")]
-    let credential_with_key = crate::mls::member_leaf::app_data_credential(&old)?;
-    #[cfg(not(feature = "did-webvh"))]
     let credential_with_key = CredentialWithKey {
         credential: BasicCredential::new(old.user_id.clone().into_bytes()).into(),
         signature_key: public_key,
@@ -168,19 +148,14 @@ pub(crate) fn regenerate_key_package_with_capabilities(
     let builder = KeyPackage::builder()
         .key_package_extensions(Extensions::empty())
         .key_package_lifetime(lifetime);
-    let builder = match (member, required_capabilities.or(capabilities)) {
-        (Some((capabilities, extensions)), _) => builder
-            .leaf_node_capabilities(capabilities)
-            .leaf_node_extensions(extensions),
-        (None, Some(capabilities)) => match leaf_extensions {
+    let builder = match required_capabilities.or(capabilities) {
+        Some(capabilities) => match leaf_extensions {
             Some(extensions) => builder
                 .leaf_node_capabilities(capabilities)
                 .leaf_node_extensions(extensions),
             None => builder.leaf_node_capabilities(capabilities),
         },
-        (None, None) => {
-            builder.leaf_node_capabilities(crate::mls::capabilities::plain_leaf_capabilities())
-        }
+        None => builder.leaf_node_capabilities(crate::mls::capabilities::plain_leaf_capabilities()),
     };
     let new_key_package_bundle = builder.build(
         crate::suite_policy::mls_generation_suite(),

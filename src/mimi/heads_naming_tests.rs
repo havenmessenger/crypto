@@ -1,4 +1,5 @@
 use super::*;
+use crate::credential::DidWebvhType;
 use crate::mimi::app_components::{component_ids, APP_COMPONENTS};
 use crate::mimi::didwebvh_rules::heads_component;
 use crate::mimi::{complete_welcome, prepare_welcome_retirement};
@@ -6,12 +7,16 @@ use crate::mls::member_leaf::tests::{member_named, now};
 use crate::mls::CommitAcceptance;
 use ed25519_dalek::SigningKey;
 
-fn keep(_: u16, before: Option<&[u8]>, _: &[Change<'_>]) -> anyhow::Result<Option<Vec<u8>>> {
+pub(super) fn keep(
+    _: u16,
+    before: Option<&[u8]>,
+    _: &[Change<'_>],
+) -> anyhow::Result<Option<Vec<u8>>> {
     Ok(before.map(<[u8]>::to_vec))
 }
 
 /// A Basic identity: its bundle and one KeyPackage.
-fn basic(name: &str) -> (Vec<u8>, Vec<u8>) {
+pub(super) fn basic(name: &str) -> (Vec<u8>, Vec<u8>) {
     let (_, key_package, bundle) =
         mimi_generate_identity_app_data(format!("mimi://hub.example/u/{name}"), now()).unwrap();
     (bundle, key_package)
@@ -20,7 +25,8 @@ fn basic(name: &str) -> (Vec<u8>, Vec<u8>) {
 /// A `did_webvh` member: its bundle and one KeyPackage.
 fn member(name: &str, seed: u8) -> (Vec<u8>, Vec<u8>) {
     let (_, member, _, _) = member_named(name, &SigningKey::from_bytes(&[seed; 32]));
-    let (member, mut packages) = mimi_add_key_packages(member, 1, false, now()).unwrap();
+    let (member, mut packages) =
+        mimi_add_member_key_packages(member, 1, false, now(), DidWebvhType::Suggested).unwrap();
     (member, packages.remove(0))
 }
 
@@ -40,14 +46,18 @@ fn confirm(mut pending: PendingCommit, canonical: &[u8]) -> Vec<u8> {
         .to_vec()
 }
 
-fn join(welcome: &[u8], bundle: Vec<u8>) -> Vec<u8> {
+pub(super) fn join(welcome: &[u8], bundle: Vec<u8>) -> Vec<u8> {
     let prepared =
         prepare_welcome_retirement(welcome.to_vec(), bundle, Vec::new(), String::new()).unwrap();
     complete_welcome(prepared).expect("the joiner gets in").0
 }
 
 /// `state` after `committer` adds `key_package`: the committer's state, the commit and the Welcome.
-fn add(state: &[u8], committer: &[u8], key_package: Vec<u8>) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+pub(super) fn add(
+    state: &[u8],
+    committer: &[u8],
+    key_package: Vec<u8>,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let pending = mimi_commit_app_data_pending(
         state.to_vec(),
         committer.to_vec(),
@@ -88,7 +98,7 @@ fn basic_room() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
 /// by the rules the room's hub also applies.
 #[test]
 fn the_first_did_webvh_add_names_the_heads_record_in_the_same_commit() {
-    let heads = heads_component().unwrap();
+    let heads = heads_component();
     let (ana_state, ana, ben_state, ben) = basic_room();
     let before = named(&ana_state);
     assert!(!before.contains(&heads));
@@ -136,7 +146,7 @@ fn a_basic_add_leaves_app_components_as_it_is() {
     let (_, eve_package) = basic("eve");
     let (after, _, _) = add(&ana_state, &ana, eve_package);
     assert_eq!(named(&after), named(&ana_state));
-    assert!(!named(&after).contains(&heads_component().unwrap()));
+    assert!(!named(&after).contains(&heads_component()));
 }
 
 /// A room holding a leaf made before Basic leaves listed the heads record cannot name it, since every leaf must list

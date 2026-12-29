@@ -12,6 +12,16 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
   they give, computed without an OpenPGP library, and for each a locked secret key, a message and a signature kept from
   an earlier build. A dependency that draws its random bytes in another order would give another key for the same seed,
   and no test showed it. No function or format changes.
+- A `did_webvh` credential is read under two credential types: 0x0008, which draft-atwood-mls-didwebvh-credential-00
+  suggests, and 0xF013, which its later text has implementations use until IANA assigns one. Every leaf made for a MIMI
+  room lists both, a Basic one too, so it can stand beside a client that knows either. `credential::DidWebvhType` names
+  them, and whatever builds a member's leaf or names its credential takes the type it carries: `mimi_create_member_group`
+  and its two forms, `mimi_member_credential`, `mimi_sign_as_member`, `member_required_capabilities` and the new
+  `mimi_add_member_key_packages`. `mimi_add_key_packages`, `mimi_create_group_app_data` and
+  `mimi_regenerate_key_package_app_data` are for Basic identities and refuse a bundle that holds a member leaf. A renewed
+  leaf keeps its credential's type: no successor rule takes another. A new last-resort KeyPackage replaces the previous
+  one of its own credential type only. `configure_did_webvh` is gone, and `mimi::heads_component` always names the
+  record's component.
 - A MIMI room follows a member that leaves with several devices, and one that renews its own leaf by an Update it sends
   alone. `mimi_process_proposal_app_data` takes a Remove of any leaf of the sender's own user, and an Update whose new
   leaf may replace the old one, beside what it took before; everything else is still refused.

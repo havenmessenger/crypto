@@ -9,6 +9,7 @@ use tls_codec::{Serialize as _, VLBytes};
 
 use super::*;
 use crate::credential::did_webvh_log::create_member_log;
+use crate::credential::DidWebvhType;
 use crate::mimi::app_data::mimi_generate_identity_app_data;
 use crate::mls::carrier_binding::CarrierBinding;
 use crate::mls::member_leaf::set_member_leaf;
@@ -90,8 +91,13 @@ fn verifies(signed: &MemberSignature, label: &[u8], content: &[u8]) -> bool {
 fn a_member_signs_a_key_material_request_under_its_leaf_key_and_credential() {
     let (_, member) = member("alice");
     let content = b"KeyMaterialRequestTBS bytes";
-    let signed = mimi_sign_as_member(member.clone(), MimiSignLabel::KeyMaterialRequest, content)
-        .expect("a member leaf signs");
+    let signed = mimi_sign_as_member(
+        member.clone(),
+        DidWebvhType::Suggested,
+        MimiSignLabel::KeyMaterialRequest,
+        content,
+    )
+    .expect("a member leaf signs");
     assert!(
         verifies(&signed, b"MLS 1.0 KeyMaterialRequestTBS", content),
         "PLANT-MEMBER-SIGN-LABEL: the signature verifies over SignContent under KeyMaterialRequestTBS"
@@ -124,7 +130,8 @@ fn no_label_a_member_can_sign_under_is_one_mls_signs_under() {
     let (_, member) = member("bob");
     let content = b"a leaf node's bytes";
     for label in MimiSignLabel::ALL {
-        let signed = mimi_sign_as_member(member.clone(), label, content).unwrap();
+        let signed =
+            mimi_sign_as_member(member.clone(), DidWebvhType::Suggested, label, content).unwrap();
         for mls in MLS_LABELS {
             assert!(
                 !verifies(&signed, mls, content),
@@ -173,7 +180,7 @@ fn a_succession_claim_signs_and_verifies_as_its_known_answer_says() {
 #[test]
 fn a_member_signature_verifies_under_its_own_label_and_never_the_other() {
     let (_, member) = member("erin");
-    let key: [u8; 32] = mimi_member_credential(member.clone())
+    let key: [u8; 32] = mimi_member_credential(member.clone(), DidWebvhType::Suggested)
         .unwrap()
         .signature_key
         .try_into()
@@ -189,7 +196,9 @@ fn a_member_signature_verifies_under_its_own_label_and_never_the_other() {
             MimiSignLabel::MemberSuccession,
         ),
     ] {
-        let signed = mimi_sign_as_member(member.clone(), signed_as, content).unwrap();
+        let signed =
+            mimi_sign_as_member(member.clone(), DidWebvhType::Suggested, signed_as, content)
+                .unwrap();
         mimi_verify_member_signature(signed_as, content, &signed.signature, &key)
             .expect("a signature verifies under the label it was made under");
         assert!(
@@ -244,10 +253,15 @@ fn a_succession_check_refuses_a_small_order_key() {
 #[test]
 fn a_bundle_without_a_member_leaf_signs_nothing() {
     let (plain, _) = member("carol");
-    let refused = mimi_sign_as_member(plain, MimiSignLabel::KeyMaterialRequest, b"x")
-        .err()
-        .unwrap_or_else(|| panic!("PLANT-MEMBER-SIGN-PLAIN: a plain bundle signed as a member"))
-        .to_string();
+    let refused = mimi_sign_as_member(
+        plain,
+        DidWebvhType::Suggested,
+        MimiSignLabel::KeyMaterialRequest,
+        b"x",
+    )
+    .err()
+    .unwrap_or_else(|| panic!("PLANT-MEMBER-SIGN-PLAIN: a plain bundle signed as a member"))
+    .to_string();
     assert_eq!(refused, NO_MEMBER_LEAF);
 }
 
@@ -256,9 +270,16 @@ fn a_bundle_without_a_member_leaf_signs_nothing() {
 #[test]
 fn a_members_public_values_are_the_ones_its_signature_is_made_under() {
     let (plain, member) = member("dana");
-    let public = mimi_member_credential(member.clone()).expect("a member leaf's public values");
+    let public = mimi_member_credential(member.clone(), DidWebvhType::Suggested)
+        .expect("a member leaf's public values");
     let content = b"a request naming the key and credential";
-    let signed = mimi_sign_as_member(member, MimiSignLabel::KeyMaterialRequest, content).unwrap();
+    let signed = mimi_sign_as_member(
+        member,
+        DidWebvhType::Suggested,
+        MimiSignLabel::KeyMaterialRequest,
+        content,
+    )
+    .unwrap();
     assert_eq!(
         (
             public.signature_key.as_slice(),
@@ -280,7 +301,7 @@ fn a_members_public_values_are_the_ones_its_signature_is_made_under() {
         b"MLS 1.0 KeyMaterialRequestTBS",
         content
     ));
-    let refused = mimi_member_credential(plain)
+    let refused = mimi_member_credential(plain, DidWebvhType::Suggested)
         .err()
         .unwrap_or_else(|| {
             panic!("PLANT-MEMBER-CREDENTIAL-PLAIN: a plain bundle gave a member's values")

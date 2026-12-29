@@ -27,10 +27,10 @@ use crate::mls::commit_refusal::CommitRefusal;
 
 pub use super::app_components::{component_ids, APP_COMPONENTS};
 
-/// The record's component ID, `None` when this process reads no `did_webvh` credential (then the record is a component
-/// the crate has no rule for, and the caller's resolver decides it as any other).
-pub fn heads_component() -> Option<u16> {
-    credential::did_webvh_points().map(|points| points.heads_component())
+/// The record's component ID.
+#[must_use]
+pub const fn heads_component() -> u16 {
+    credential::HEADS_COMPONENT
 }
 
 /// The entries a `did_webvh_heads` update carries, each as its SCID and its head's version number: what a reader that
@@ -130,8 +130,7 @@ pub fn is_app_data_room(context: &Extensions<GroupContext>) -> bool {
 
 /// The record in `context`, if it carries one.
 fn record(context: &Extensions<GroupContext>) -> Result<Option<DidWebvhHeads>, &'static str> {
-    heads_component()
-        .and_then(|heads| app_data(context, heads))
+    app_data(context, heads_component())
         .map(DidWebvhHeads::decode)
         .transpose()
         .map_err(|_| "the did_webvh_heads record does not decode")
@@ -155,7 +154,7 @@ fn check_context(
 pub fn names_heads(context: &Extensions<GroupContext>) -> bool {
     app_data(context, APP_COMPONENTS)
         .and_then(component_ids)
-        .is_some_and(|ids| heads_component().is_some_and(|heads| ids.contains(&heads)))
+        .is_some_and(|ids| ids.contains(&heads_component()))
 }
 
 /// "A `did_webvh` credential MUST NOT appear in the `external_senders` GroupContext extension."
@@ -241,17 +240,14 @@ pub fn join_on_records(
 /// The app data component a room founded by the `did_webvh` member `log` starts with: the record holding `log`'s head,
 /// which the room's `app_components` names as it names every component the room is founded with
 /// ([`super::app_components::room_components`]), so the room's first epoch already meets the draft's GroupContext
-/// requirements and every Commit after it is checked against the record. Refused when this process reads no `did_webvh`
-/// credential.
+/// requirements and every Commit after it is checked against the record.
 pub fn founding_components(log: &VerifiedLog) -> anyhow::Result<Vec<(u16, Vec<u8>)>> {
-    let heads = heads_component()
-        .ok_or_else(|| anyhow::anyhow!("did_webvh credentials are not read in this deployment"))?;
     let mut record = mls_didwebvh::DidWebvhHeads::new();
     record.insert(mls_didwebvh::DidWebvhHead::from_log(log));
     let record = record
         .encode()
         .map_err(|_| anyhow::anyhow!("the did_webvh_heads record does not encode"))?;
-    Ok(vec![(heads, record)])
+    Ok(vec![(heads_component(), record)])
 }
 
 /// Why a `did_webvh` member is refused in a room whose state does not live in the app data dictionary: such a room

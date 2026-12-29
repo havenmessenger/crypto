@@ -7,13 +7,12 @@
 //! renewal to its caller's rule. A group without an app data dictionary takes no did_webvh leaf at all.
 
 use mls_didwebvh::controller::DidLog;
-use mls_didwebvh::CodePoints;
 use openmls::prelude::*;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use tls_codec::{Deserialize as _, Serialize as _};
 
 use crate::credential::fixtures::{append_naming, appended, device, log, of};
-use crate::credential::SuccessorRule;
+use crate::credential::{DidWebvhType, SuccessorRule};
 use crate::mls::commit_refusal::{CommitRefusal, CommitRefusalReason};
 use crate::mls::{GroupState, MlsSigner};
 
@@ -22,7 +21,13 @@ const ALICE: &str = "mimi://example.com/u/alice";
 const BOB: &str = "mimi://example.com/u/bob";
 
 fn did_webvh() -> CredentialType {
-    CredentialType::Other(CodePoints::DEFAULT.credential_type())
+    DidWebvhType::Suggested.into()
+}
+
+/// The credential types a leaf of this crate lists: Basic, and `did_webvh` under both.
+fn listed() -> Vec<CredentialType> {
+    let both = DidWebvhType::ALL.map(CredentialType::from);
+    [CredentialType::Basic].into_iter().chain(both).collect()
 }
 
 /// A group of the native or MIMI lane, or a MIMI room keeping its state in the app data dictionary.
@@ -39,14 +44,14 @@ fn app_data_capabilities() -> Capabilities {
         Some(&[SUITE]),
         Some(&[ExtensionType::AppDataDictionary]),
         Some(&[ProposalType::AppDataUpdate]),
-        Some(&[CredentialType::Basic, did_webvh()]),
+        Some(&listed()),
     )
 }
 
 fn capabilities() -> Capabilities {
     Capabilities::builder()
         .ciphersuites(vec![SUITE])
-        .credentials(vec![CredentialType::Basic, did_webvh()])
+        .credentials(listed())
         .build()
 }
 
@@ -169,7 +174,7 @@ fn alice_and_bob(alice_log: &DidLog, room: Room) -> (Member, Member) {
 /// An app data room's dictionary for a room of `logs`' members: `app_components` naming the did_webvh_heads record,
 /// and the record holding each log's head, as the did_webvh group rules require.
 fn app_data_room_dictionary(logs: &[&DidLog]) -> AppDataDictionary {
-    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let heads = crate::mimi::didwebvh_rules::heads_component();
     let mut record = mls_didwebvh::DidWebvhHeads::new();
     for log in logs {
         record.insert(mls_didwebvh::DidWebvhHead::from_log(log.verified()));
@@ -194,7 +199,7 @@ fn alices_renewal(
 ) -> (Member, Vec<u8>) {
     let (mut alice, bob) = alice_and_bob(alice_log, room);
     let new_signer = signer(new_seed);
-    let heads = crate::mimi::didwebvh_rules::heads_component().unwrap();
+    let heads = crate::mimi::didwebvh_rules::heads_component();
     let update = match room {
         Room::Plain => None,
         Room::AppData => {
@@ -525,5 +530,48 @@ fn a_did_webvh_renewal_outside_an_app_data_room_is_refused_on_every_path() {
             words.contains(crate::mimi::didwebvh_rules::NOT_AN_APP_DATA_ROOM),
             "PLANT-OUTSIDE-APP-DATA: {words:?}"
         );
+    }
+}
+
+/// `credential` with the same content under the other `did_webvh` type.
+fn under_the_other_type(credential: &Credential) -> Credential {
+    Credential::new(
+        DidWebvhType::PrivateUse.into(),
+        credential.serialized_content().to_vec(),
+    )
+}
+
+/// Every leaf lists both types, so MLS itself would take a leaf that comes back under the other one: the successor rule
+/// alone refuses it, in a Commit on every path and in an Update proposal, which another member's Commit would take in.
+#[test]
+fn a_renewal_that_changes_the_did_webvh_type_is_refused_by_commit_and_by_proposal() {
+    let v1 = log("alice", 1, &[device(10)], &[ALICE]);
+    let v2 = appended(&v1, 1, &[device(10)]);
+    for newer in [&v1, &v2] {
+        let other = under_the_other_type(&of(newer));
+        let paths = through_every_path(&v1, &other, 10);
+        assert_eq!(paths.app_data, REFUSED, "PLANT-SUCCESSOR-TYPE");
+        assert_eq!(paths.app_data_fleet, REFUSED, "PLANT-SUCCESSOR-TYPE");
+        assert_eq!(paths.app_data_mimi, REFUSED, "PLANT-SUCCESSOR-TYPE");
+
+        for (credential, taken) in [(of(newer), true), (other, false)] {
+            let (mut alice, bob) = alice_and_bob(&v1, Room::AppData);
+            let (update, _) = alice
+                .group
+                .propose_self_update(
+                    &alice.provider,
+                    &alice.signer,
+                    LeafNodeParameters::builder()
+                        .with_credential_with_key(with_key(credential, 10))
+                        .build(),
+                )
+                .unwrap();
+            let held = crate::mimi::app_data::mimi_process_proposal_app_data(
+                state_of(&bob),
+                Vec::new(),
+                update.tls_serialize_detached().unwrap(),
+            );
+            assert_eq!(held.is_ok(), taken, "PLANT-SUCCESSOR-TYPE: by proposal");
+        }
     }
 }
