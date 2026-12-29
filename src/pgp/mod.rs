@@ -204,6 +204,10 @@ pub fn pgp_generate_key(
 /// Impl of `pgp_derive_deterministic` (rich doc on the delegator). The keygen byte-path
 /// (ChaCha20Rng draw order, pinned `created_at`) is this crate's identity-determinism
 /// contract, unchanged.
+///
+/// `algorithm` is `ecc` and nothing else: an Ed25519 key with an X25519 subkey takes its secrets from the stream as they
+/// come. An RSA key is found by a search for primes, whose course belongs to the library that runs it, so the same seed
+/// would not give the same key under every version.
 #[allow(clippy::needless_pass_by_value)]
 pub fn pgp_derive_deterministic(
     name: String,
@@ -220,6 +224,10 @@ pub fn pgp_derive_deterministic(
     // the same rule; rPGP-internal copies of either are out of our control.
     let passphrase = Zeroizing::new(passphrase);
     let seed_hex = Zeroizing::new(seed_hex);
+    anyhow::ensure!(
+        algorithm == "ecc",
+        "Unsupported algorithm: {algorithm}: only an ecc key is derived from a seed"
+    );
     let seed_bytes = Zeroizing::new(
         hex::decode(seed_hex.trim())
             .map_err(|e| anyhow::anyhow!("seed_hex is not valid hex: {e}"))?,
@@ -237,19 +245,8 @@ pub fn pgp_derive_deterministic(
     let created_at = chrono::DateTime::from_timestamp(created_at_unix, 0)
         .ok_or_else(|| anyhow::anyhow!("created_at_unix out of range: {created_at_unix}"))?;
 
-    let key_type = match algorithm.as_str() {
-        "rsa2048" => KeyType::Rsa(2048),
-        "rsa4096" => KeyType::Rsa(4096),
-        "ecc" => KeyType::EdDSALegacy,
-        _ => return Err(anyhow::anyhow!("Unsupported algorithm: {algorithm}")),
-    };
-    let subkey_type = match algorithm.as_str() {
-        "ecc" => KeyType::ECDH(ECCCurve::Curve25519),
-        _ => key_type.clone(),
-    };
-
     let secret_key_params = SecretKeyParamsBuilder::default()
-        .key_type(key_type)
+        .key_type(KeyType::EdDSALegacy)
         .can_certify(true)
         .can_sign(true)
         .primary_user_id(format!("{name} <{email}>"))
@@ -257,7 +254,7 @@ pub fn pgp_derive_deterministic(
         .created_at(created_at)
         .subkey(
             SubkeyParamsBuilder::default()
-                .key_type(subkey_type)
+                .key_type(KeyType::ECDH(ECCCurve::Curve25519))
                 .can_encrypt(true)
                 .passphrase(Some((*passphrase).clone()))
                 .created_at(created_at)

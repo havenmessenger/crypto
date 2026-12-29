@@ -5,6 +5,9 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- `pgp_derive_deterministic` derives an `ecc` key only and refuses every other algorithm. An RSA key is found by a search
+  for primes whose course belongs to the library that runs it, so no version could promise the same key for the same
+  seed. `pgp_generate_key` makes RSA keys as before.
 - Tests hold `pgp_derive_deterministic` to fixed values: two seeds with the fingerprints of the primary key and the subkey
   they give, computed without an OpenPGP library, and for each a locked secret key, a message and a signature kept from
   an earlier build. A dependency that draws its random bytes in another order would give another key for the same seed,

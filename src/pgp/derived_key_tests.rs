@@ -132,3 +132,19 @@ fn a_kept_signature_is_the_derived_keys() {
     assert!(pgp_verify(VECTORS[1].kept_signed.into(), bob).unwrap());
     assert!(!pgp_verify(VECTORS[1].kept_signed.into(), alice).unwrap());
 }
+
+#[test]
+fn only_an_ecc_key_is_derived_from_a_seed() {
+    let vector = &VECTORS[0];
+    for algorithm in ["rsa2048", "rsa4096", "ECC", ""] {
+        let refused = pgp_derive_deterministic(
+            vector.name.into(),
+            vector.email.into(),
+            KEPT_PASSPHRASE.into(),
+            algorithm.into(),
+            vector.seed_hex.into(),
+            vector.created_at,
+        );
+        assert!(refused.is_err(), "PLANT-DERIVE-ECC-ONLY: {algorithm:?}");
+    }
+}
