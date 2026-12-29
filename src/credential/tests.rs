@@ -5,8 +5,21 @@
 use openmls::prelude::{BasicCredential, Credential, CredentialType};
 
 use super::{
-    is_valid_fleet_successor, is_valid_mimi_successor, is_valid_successor, read, MemberCredential,
+    is_same_user, is_valid_fleet_successor, is_valid_mimi_successor, is_valid_successor, read,
+    MemberCredential,
 };
+
+/// Two leaves are one user's by the same identity bytes and type, whatever keys they sign with; a type the crate does not
+/// read is nobody's, a copy of itself included.
+#[test]
+fn basic_leaves_are_one_users_by_their_identity_bytes() {
+    let alice = basic(b"alice");
+    assert!(is_same_user(&alice, &[1; 32], &basic(b"alice"), &[2; 32]));
+    assert!(!is_same_user(&alice, &[1; 32], &basic(b"alicf"), &[1; 32]));
+    let other = unread(b"alice");
+    assert!(!is_same_user(&alice, &[1; 32], &other, &[1; 32]));
+    assert!(!is_same_user(&other, &[1; 32], &other, &[1; 32]));
+}
 
 fn basic(identity: &[u8]) -> Credential {
     BasicCredential::new(identity.to_vec()).into()

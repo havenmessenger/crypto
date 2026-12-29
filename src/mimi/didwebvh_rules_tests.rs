@@ -937,3 +937,6 @@ fn a_commit_removing_this_member_is_taken_and_a_kept_member_checks_it_in_full() 
 
 #[path = "app_data_leaf_renewal_tests.rs"]
 mod leaf_renewal;
+
+#[path = "held_update_heads_tests.rs"]
+mod held_update_heads;

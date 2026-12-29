@@ -227,6 +227,34 @@ pub fn is_valid_mimi_successor(
     is_valid_successor_under(SuccessorRule::Mimi, old, old_key, new, new_key)
 }
 
+/// Whether the leaves carrying `one`, with `one_key`, and `other`, with `other_key`, are the same user's: two clients of
+/// one member, neither of which has to follow the other.
+///
+/// - Basic: the same identity bytes. That proves no more than the room's own list does, which names its members by them.
+/// - `did_webvh`: both logs verify and authorize their own leaf's key, and they name the same SCID and the same `mimi:`
+///   URI. Neither log has to continue the other, since two clients of one user can hold logs of different length.
+///
+/// Credentials of two types are never one user's, and one [`read`] names no member for is nobody's.
+#[must_use]
+pub fn is_same_user(
+    one: &Credential,
+    one_key: &[u8],
+    other: &Credential,
+    other_key: &[u8],
+) -> bool {
+    match (read(one, one_key), read(other, other_key)) {
+        (
+            Some(MemberCredential::Basic { identity: one }),
+            Some(MemberCredential::Basic { identity: other }),
+        ) => one == other,
+        #[cfg(feature = "did-webvh")]
+        (Some(MemberCredential::DidWebvh(one)), Some(MemberCredential::DidWebvh(other))) => {
+            one.scid() == other.scid() && one.mimi_uri() == other.mimi_uri()
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

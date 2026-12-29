@@ -516,12 +516,9 @@ fn a_members_proposal_removing_a_component_is_not_taken() {
     );
 }
 
-/// A commit removing a component, as another client may send one: the receiver's rules judge the removal like any
-/// change, and refuse it when they refuse every change. Revert check: apply a removal without asking the rules.
-#[test]
-fn a_commit_removing_a_component_is_judged_by_the_receivers_rules() {
-    let (alice, _bob, carol) = three_member_room();
-    let mut opened = open_group(carol.state, carol.bundle).unwrap();
+/// `member`'s commit removing the list from the room, as another client may send one.
+fn commit_removing_the_list(member: Member) -> Vec<u8> {
+    let mut opened = open_group(member.state, member.bundle).unwrap();
     let mut stage = opened
         .group
         .commit_builder()
@@ -545,7 +542,15 @@ fn a_commit_removing_a_component_is_judged_by_the_receivers_rules() {
         .stage_commit(&opened.provider)
         .unwrap()
         .into_messages();
-    let commit = commit.tls_serialize_detached().unwrap();
+    commit.tls_serialize_detached().unwrap()
+}
+
+/// The receiver's rules judge a component's removal like any change, and refuse it when they refuse every change. Revert
+/// check: apply a removal without asking the rules.
+#[test]
+fn a_commit_removing_a_component_is_judged_by_the_receivers_rules() {
+    let (alice, _bob, carol) = three_member_room();
+    let commit = commit_removing_the_list(carol);
     assert!(
         mimi_process_commit_app_data(
             alice.state.clone(),
@@ -1242,3 +1247,6 @@ fn app_components_resolves_as_the_rooms_hub_resolves_it() {
     )
     .is_err());
 }
+
+#[path = "held_proposals_tests.rs"]
+mod held_proposals;

@@ -5,6 +5,15 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- A MIMI room follows a member that leaves with several devices, and one that renews its own leaf by an Update it sends
+  alone. `mimi_process_proposal_app_data` takes a Remove of any leaf of the sender's own user, and an Update whose new
+  leaf may replace the old one, beside what it took before; everything else is still refused.
+  `credential::is_same_user` says whether two leaves are one user's. A Commit that takes in such an Update raises the
+  `did_webvh_heads` record to the log the Update brings, without which the Commit was refused before it was sent.
+- `MimiCommitSummary` has a new field, `proposals`: each proposal a Commit applies, with the leaf that proposed it,
+  whether the Commit takes it in by reference, and for an AppDataUpdate the component with its update as it was sent, or
+  that the component is removed. A caller can judge a change by who asked for it, since the next committer has to include
+  what others proposed. A caller that builds a `MimiCommitSummary` itself has to give the field. No wire format changes.
 - With `did-webvh`, `mimi_commit_renewing_own_leaf` makes a Commit in which a member's device renews its own leaf to the
   member's newer log and removes nothing, with the room's record of heads raised to that log: for a newer log that
   still authorizes every leaf the member holds in the room. After it a leaf whose log branches off an older entry is

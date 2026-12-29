@@ -9,8 +9,8 @@ use openmls::prelude::{BasicCredential, Credential, CredentialType};
 use super::fixtures::{append_naming, appended, device, log, of};
 use super::is_read_type_under;
 use crate::credential::{
-    is_valid_fleet_successor, is_valid_mimi_successor, is_valid_successor, read, MemberCredential,
-    SuccessorRule,
+    is_same_user, is_valid_fleet_successor, is_valid_mimi_successor, is_valid_successor, read,
+    MemberCredential, SuccessorRule,
 };
 
 const ALICE: &str = "mimi://example.com/u/alice";
@@ -298,5 +298,46 @@ fn a_did_webvh_credential_given_as_its_parts_reads_as_the_credential() {
     assert_eq!(
         crate::credential::read_parts(code, credential.serialized_content(), &device(12)),
         None
+    );
+}
+
+/// Two devices of one user hold logs of different length, and either names the other; a renamed user, another SCID, a key
+/// the log does not authorize and a Basic credential of the same name are somebody else's.
+///
+/// Revert check: ask whether one leaf may follow the other, and the device with the newer log can't take the older one out
+/// (PLANT-SAME-USER-BY-SUCCESSION).
+#[test]
+fn two_devices_are_one_users_whichever_log_is_longer() {
+    let older = log("alice", 1, &[device(10), device(11)], &[ALICE]);
+    let newer = appended(&older, 1, &[device(10), device(11)]);
+    let (older, newer) = (of(&older), of(&newer));
+    assert!(is_same_user(&older, &device(10), &newer, &device(11)));
+    assert!(
+        is_same_user(&newer, &device(11), &older, &device(10)),
+        "PLANT-SAME-USER-BY-SUCCESSION: the newer log does not have to lead to the older one"
+    );
+    let renamed = append_naming(
+        &log("alice", 1, &[device(10), device(11)], &[ALICE]),
+        1,
+        &[device(10), device(11)],
+        &["mimi://example.com/u/mallory"],
+    );
+    assert!(
+        !is_same_user(&older, &device(10), &renamed, &device(11)),
+        "another URI"
+    );
+    let bob = of(&log("bob", 2, &[device(20)], &[ALICE]));
+    assert!(
+        !is_same_user(&older, &device(10), &bob, &device(20)),
+        "another SCID"
+    );
+    assert!(
+        !is_same_user(&older, &device(10), &newer, &device(12)),
+        "a key its log doesn't name"
+    );
+    let basic: Credential = BasicCredential::new(ALICE.as_bytes().to_vec()).into();
+    assert!(
+        !is_same_user(&older, &device(10), &basic, &device(10)),
+        "one of each kind"
     );
 }

@@ -60,6 +60,27 @@ pub struct MimiKeyPackageView {
     pub last_resort: bool,
 }
 
+/// One proposal a Commit applies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MimiAppliedProposal {
+    pub proposal_type: u16,
+    /// The leaf that proposed it: the committer's for one the Commit carries by value. None when no member of the group
+    /// did.
+    pub proposer_leaf: Option<u32>,
+    /// Whether the Commit takes it in by reference: it was sent before the Commit, on its own.
+    pub by_reference: bool,
+    /// For an AppDataUpdate, what it does to its component.
+    pub component_change: Option<MimiComponentChange>,
+}
+
+/// What an AppDataUpdate does to a component of the group. Removing it is a change like any other, and named as one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MimiComponentChange {
+    pub component: u16,
+    /// The update's bytes as they were sent. None when the component is removed.
+    pub update: Option<Vec<u8>>,
+}
+
 /// A Commit this member processed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MimiCommitSummary {
@@ -68,6 +89,9 @@ pub struct MimiCommitSummary {
     pub committer_leaf: u32,
     /// Every proposal the Commit applies, by value or by reference, by type.
     pub proposal_types: Vec<u16>,
+    /// The same proposals, each with the member that proposed it. A change is the proposer's to answer for, not the
+    /// committer's: the next Commit has to include what other members proposed (draft-ietf-mimi-protocol §3.5).
+    pub proposals: Vec<MimiAppliedProposal>,
     /// Whether the Commit carried an UpdatePath.
     pub path_present: bool,
 }
@@ -201,8 +225,41 @@ pub(crate) fn commit_summary(staged: &StagedCommit, committer_leaf: u32) -> Mimi
             .queued_proposals()
             .map(|queued| queued.proposal().proposal_type().into())
             .collect(),
+        proposals: staged.queued_proposals().map(applied).collect(),
         path_present: staged.update_path_leaf_node().is_some(),
     }
+}
+
+fn applied(queued: &QueuedProposal) -> MimiAppliedProposal {
+    MimiAppliedProposal {
+        proposal_type: queued.proposal().proposal_type().into(),
+        proposer_leaf: match queued.sender() {
+            Sender::Member(leaf) => Some(leaf.u32()),
+            _ => None,
+        },
+        by_reference: queued.proposal_or_ref_type() == ProposalOrRefType::Reference,
+        component_change: component_change(queued.proposal()),
+    }
+}
+
+#[cfg(feature = "mimi-app-data")]
+fn component_change(proposal: &Proposal) -> Option<MimiComponentChange> {
+    use openmls::messages::proposals::AppDataUpdateOperation;
+    match proposal {
+        Proposal::AppDataUpdate(update) => Some(MimiComponentChange {
+            component: update.component_id(),
+            update: match update.operation() {
+                AppDataUpdateOperation::Update(value) => Some(value.as_slice().to_vec()),
+                AppDataUpdateOperation::Remove => None,
+            },
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(not(feature = "mimi-app-data"))]
+const fn component_change(_: &Proposal) -> Option<MimiComponentChange> {
+    None
 }
 
 #[cfg(test)]

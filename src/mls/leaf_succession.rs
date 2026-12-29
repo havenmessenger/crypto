@@ -25,7 +25,7 @@ pub const LEAF_IDENTITY_CHANGED: &str =
 
 /// Whether `new` may replace the leaf at `leaf` in `group`: the leaf is in the group, and `new`'s credential, read with
 /// `new`'s signature key, is a valid successor of that leaf's credential, read with that leaf's signature key.
-fn is_successor(
+pub fn is_successor(
     group: &MlsGroup,
     leaf: LeafNodeIndex,
     new: &LeafNode,

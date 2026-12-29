@@ -237,8 +237,8 @@ fn protocol_message(bytes: &[u8]) -> ProtocolMessage {
 
 /// An Update proposal's leaf is checked as the committer's is. Bob proposes an Update naming `identity` while keeping his
 /// key; Alice and Mallory store it, Alice commits it by reference, and the check on Mallory's staged commit refuses the
-/// rename and takes Bob's own name. No receive path of this crate stores a member's Update today, so this runs the check
-/// on the staged commit directly. Revert check: skip the Update proposals in the check, and the rename is taken.
+/// rename and takes Bob's own name. A MIMI room refuses such an Update as it arrives, so this stores it with the MLS
+/// implementation directly and runs the check on the staged commit. Revert check: skip the Update proposals in the check, and the rename is taken.
 #[test]
 fn an_update_proposal_renaming_its_senders_leaf_is_refused() {
     for (identity, refused) in [("mallory", true), ("bob", false)] {

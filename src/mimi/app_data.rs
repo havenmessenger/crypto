@@ -862,9 +862,9 @@ fn commit_app_data_bundle(
 /// `updates` with the AppDataUpdate to the did_webvh_heads record that a commit adding `adds` and removing `removed`
 /// must carry, so that the record after it is the expected one for the tree after it (the draft's §Expected Heads),
 /// when it changes. The tree after it: the group's leaves, without those `removed` or removed by a stored proposal the
-/// commit includes, with the leaves `adds` brings; the committer's own leaf keeps its credential, or carries `renewed`
-/// when the commit renews it. A caller's own update to the record is refused: the record follows the tree, never a
-/// caller.
+/// commit includes, each leaf a stored Update replaces as that Update has it, with the leaves `adds` brings; the
+/// committer's own leaf keeps its credential, or carries `renewed` when the commit renews it. A caller's own update to the
+/// record is refused: the record follows the tree, never a caller.
 #[cfg(feature = "did-webvh")]
 fn with_heads_update(
     opened: &crate::mls::pending::OpenedGroup,
@@ -896,13 +896,19 @@ fn with_heads_update(
         .filter(|member| !gone.contains(&member.index))
         .collect();
     let own = opened.group.own_leaf_index();
+    let replaced = replaced_leaves(&opened.group);
     let leaves = members
         .iter()
         .map(|member| {
-            let credential = renewed
-                .filter(|_| member.index == own)
-                .unwrap_or(&member.credential);
-            (credential, member.signature_key.as_slice())
+            replaced.get(&member.index.u32()).map_or_else(
+                || {
+                    let credential = renewed
+                        .filter(|_| member.index == own)
+                        .unwrap_or(&member.credential);
+                    (credential, member.signature_key.as_slice())
+                },
+                |leaf| (leaf.credential(), leaf.signature_key().as_slice()),
+            )
         })
         .chain(adds.iter().map(|key_package| {
             let leaf = key_package.leaf_node();
@@ -919,6 +925,22 @@ fn with_heads_update(
     Ok(updates)
 }
 
+/// The leaves the stored Updates of other members put in place of theirs, which the next commit applies: of several for one
+/// leaf the last one stored, as the MLS implementation picks it.
+#[cfg(feature = "did-webvh")]
+fn replaced_leaves(group: &MlsGroup) -> BTreeMap<u32, &LeafNode> {
+    let own = group.own_leaf_index();
+    group
+        .pending_proposals()
+        .filter_map(|queued| match (queued.sender(), queued.proposal()) {
+            (Sender::Member(leaf), Proposal::Update(update)) if *leaf != own => {
+                Some((leaf.u32(), update.leaf_node()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The AppDataUpdate that names the `did_webvh_heads` record in the `app_components` of a room that does not name it
 /// yet, which the Commit that first holds a record carries beside it: the complete new list, the room's list with the
 /// record added (mls-extensions-11 §5.1). Every leaf of the tree after the Commit must list the record (mls-extensions
@@ -931,11 +953,12 @@ fn naming_heads(
     heads: u16,
 ) -> anyhow::Result<(u16, Vec<u8>)> {
     use crate::mls::member_leaf::leaf_names_heads;
+    let replaced = replaced_leaves(&opened.group);
     for member in members {
-        let listed = opened
-            .group
-            .public_group()
-            .leaf(member.index)
+        let listed = replaced
+            .get(&member.index.u32())
+            .copied()
+            .or_else(|| opened.group.public_group().leaf(member.index))
             .is_some_and(leaf_names_heads);
         anyhow::ensure!(
             listed,
@@ -1029,10 +1052,20 @@ pub fn mimi_leave_app_data(
     Ok((crate::mls::zeroizing_json(&state)?.to_vec(), proposals))
 }
 
-/// Take another member's proposal to a MIMI room for the room's next commit: the group state holding it. Only the
-/// proposals a leave sends are taken: a member's Remove of its own leaf, and its AppDataUpdate that updates a
-/// component. Anything else is refused, a Remove of another member and a component's removal included, so a commit
-/// that includes the stored proposals carries nothing this member did not vet.
+/// Take another member's proposal to a MIMI room for the room's next commit: the group state holding it. Taken are what
+/// a member may ask for on its own behalf:
+///
+/// - a leave (draft-ietf-mimi-protocol §3.5): a Remove of the sender's leaf, or of another leaf of the same user
+///   ([`crate::credential::is_same_user`]), and an AppDataUpdate that updates a component;
+/// - an Update of the sender's own leaf, when the new leaf may replace the one it has under
+///   [`crate::credential::SuccessorRule::Mimi`], the rule its Commit is held to.
+///
+/// Anything else is refused, a Remove of another user's leaf and a component's removal included, so a commit that includes
+/// the stored proposals carries nothing this member did not vet.
+///
+/// The state returned sends no application message until a commit takes the proposal in, and has no way to let go of it. A
+/// caller that may have to can keep the proposal's bytes instead and call this in memory, right before it takes or makes
+/// the commit.
 pub fn mimi_process_proposal_app_data(
     group_state_bytes: Vec<u8>,
     bundle_bytes: Vec<u8>,
@@ -1065,14 +1098,25 @@ pub fn mimi_process_proposal_app_data(
     };
     match queued.proposal() {
         Proposal::Remove(remove) => anyhow::ensure!(
-            remove.removed() == sender,
-            "a member's Remove is taken only for its own leaf"
+            remove.removed() == sender || is_same_user(&group, sender, remove.removed()),
+            "a member's Remove is taken only for its own user's leaves"
+        ),
+        Proposal::Update(update) => anyhow::ensure!(
+            crate::mls::leaf_succession::is_successor(
+                &group,
+                sender,
+                update.leaf_node(),
+                crate::credential::SuccessorRule::Mimi,
+            ),
+            crate::mls::leaf_succession::LEAF_IDENTITY_CHANGED
         ),
         Proposal::AppDataUpdate(update) => anyhow::ensure!(
             matches!(update.operation(), AppDataUpdateOperation::Update(_)),
             "a member's AppDataUpdate is taken only when it updates a component"
         ),
-        _ => anyhow::bail!("only a member's Remove or AppDataUpdate is taken for the next commit"),
+        _ => anyhow::bail!(
+            "only a member's Remove, Update or AppDataUpdate is taken for the next commit"
+        ),
     }
     group
         .store_pending_proposal(provider.storage(), *queued)
@@ -1089,6 +1133,19 @@ pub fn mimi_process_proposal_app_data(
             .collect(),
     };
     Ok(crate::mls::zeroizing_json(&new_state)?.to_vec())
+}
+
+/// Whether the leaves at `one` and `other` are both in `group` and the same user's.
+fn is_same_user(group: &MlsGroup, one: LeafNodeIndex, other: LeafNodeIndex) -> bool {
+    match (group.member_at(one), group.member_at(other)) {
+        (Some(one), Some(other)) => crate::credential::is_same_user(
+            &one.credential,
+            &one.signature_key,
+            &other.credential,
+            &other.signature_key,
+        ),
+        _ => false,
+    }
 }
 
 /// Take another member's commit to a MIMI room: the group state after it, and the member openmls authenticated as its
