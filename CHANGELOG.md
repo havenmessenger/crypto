@@ -5,6 +5,10 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- Tests hold `pgp_derive_deterministic` to fixed values: two seeds with the fingerprints of the primary key and the subkey
+  they give, computed without an OpenPGP library, and for each a locked secret key, a message and a signature kept from
+  an earlier build. A dependency that draws its random bytes in another order would give another key for the same seed,
+  and no test showed it. No function or format changes.
 - A MIMI room follows a member that leaves with several devices, and one that renews its own leaf by an Update it sends
   alone. `mimi_process_proposal_app_data` takes a Remove of any leaf of the sender's own user, and an Update whose new
   leaf may replace the old one, beside what it took before; everything else is still refused.

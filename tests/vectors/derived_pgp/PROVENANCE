@@ -1,0 +1,13 @@
+Keys that pgp_derive_deterministic made from two fixed seeds, kept with what they wrote. Read by
+src/pgp/derived_key_tests.rs, which holds the seeds, the fingerprints and the creation times.
+
+alice.secret.asc, bob.secret.asc
+  The secret key as pgp_derive_deterministic returned it (algorithm "ecc"), locked with the passphrase
+  "a passphrase for this test". pgp 0.14.2.
+alice.mail.asc, bob.mail.asc
+  "Written before.", encrypted to that key by pgp_encrypt. pgp 0.14.2.
+alice.signed.asc, bob.signed.asc
+  "Signed before.", signed with that key by pgp_sign. pgp 0.14.2.
+
+The files stand for what people already hold, so they are never written again: a later build has to open them as they are.
+Both seeds were made for these files, from phrases that never belonged to an account.

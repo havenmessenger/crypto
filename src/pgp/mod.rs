@@ -904,4 +904,6 @@ fn build_encryption_targets(keys: &[SignedPublicKey]) -> (Vec<EncKey<'_>>, usize
 }
 
 #[cfg(test)]
+mod derived_key_tests;
+#[cfg(test)]
 mod tests;
