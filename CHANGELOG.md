@@ -5,6 +5,11 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
 
 ## Unreleased
 
+- A group's state holds the group's own entries and none of the identity's KeyPackages. A join wrote the identity's whole
+  storage into the new group's state, where the KeyPackages it did not use stayed with their private keys. Now a join,
+  another member's Commit and a confirmed Commit of one's own leave them out, so a state that has them loses them at its
+  next epoch. The identity bundle keeps them, and that is where the next Welcome looks. States are smaller; no function
+  or format changes, and nothing that reads a state looks for these entries.
 - `pgp_derive_deterministic` derives an `ecc` key only and refuses every other algorithm. An RSA key is found by a search
   for primes whose course belongs to the library that runs it, so no version could promise the same key for the same
   seed. `pgp_generate_key` makes RSA keys as before.

@@ -1084,7 +1084,7 @@ pub fn mimi_process_commit_summarized(
 
     let new_storage_map = {
         let values = provider.storage().values.read().unwrap();
-        values.clone().into_iter().collect()
+        crate::mls::group_entries::group_entries(values.clone())
     };
     let new_state = GroupState {
         group_id: mem::take(&mut state.group_id),
@@ -1257,7 +1257,7 @@ fn welcome_target_storage_keys(welcome: &Welcome) -> anyhow::Result<Vec<Vec<u8>>
         .secrets()
         .iter()
         .map(|egs| {
-            let mut key = b"KeyPackage".to_vec();
+            let mut key = crate::mls::group_entries::KEY_PACKAGE_LABEL.to_vec();
             key.extend_from_slice(&serde_json::to_vec(&egs.new_member())?);
             key.extend_from_slice(&openmls_traits::storage::CURRENT_VERSION.to_be_bytes());
             Ok(key)
@@ -1719,12 +1719,13 @@ pub fn complete_welcome_with_sender(
         });
     }
 
-    // Move the joined-group storage into GroupState (mem::take leaves the wrapper empty; GroupState's
-    // own Drop then owns the wipe). If it cannot be serialized, still hand back the retirement (Spent).
+    // Move the group's entries of the joined storage into GroupState (mem::take leaves the wrapper empty;
+    // `group_entries` wipes what it leaves out, and GroupState's own Drop the rest). If it cannot be serialized,
+    // still hand back the retirement (Spent).
     let group_id = group.group_id().to_vec();
     let state_bytes = match crate::mls::zeroizing_json(&GroupState {
         group_id,
-        storage_map: mem::take(&mut post_join_storage.0),
+        storage_map: crate::mls::group_entries::group_entries(mem::take(&mut post_join_storage.0)),
     }) {
         Ok(state) => state,
         Err(_) => {

@@ -11,6 +11,7 @@ pub mod carrier_binding;
 pub mod commit_refusal;
 pub mod compact_bundle;
 pub mod entry_codec;
+pub(crate) mod group_entries;
 pub mod groups;
 pub mod inspection;
 pub(crate) mod leaf_succession;

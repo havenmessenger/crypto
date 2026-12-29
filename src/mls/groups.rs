@@ -36,6 +36,7 @@ use std::mem;
 use tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::mls::group_entries::{group_entries, is_key_package_entry, KEY_PACKAGE_LABEL};
 use crate::mls::pending::{open_group, staged, PendingCommit, WelcomeForm};
 use crate::mls::{make_lifetime, GroupState, IdentityBundle, MlsSigner};
 
@@ -950,7 +951,7 @@ pub(crate) fn kp_storage_key(
     provider: &impl OpenMlsProvider,
 ) -> anyhow::Result<Vec<u8>> {
     let hash_ref = kp.hash_ref(provider.crypto())?;
-    let mut key = b"KeyPackage".to_vec();
+    let mut key = KEY_PACKAGE_LABEL.to_vec();
     key.extend_from_slice(&serde_json::to_vec(&hash_ref)?);
     key.extend_from_slice(&openmls_traits::storage::CURRENT_VERSION.to_be_bytes());
     Ok(key)
@@ -961,7 +962,7 @@ pub(crate) fn kp_storage_key(
 /// pass through unchecked - they are not a Welcome-lookup replay vector. Fail closed: an undecodable
 /// value, or a key that does not equal the recomputed hash, is treated as an alias and rejected.
 fn kp_entry_key_matches_value(key: &[u8], value: &[u8], provider: &impl OpenMlsProvider) -> bool {
-    if !key.starts_with(b"KeyPackage") {
+    if !is_key_package_entry(key) {
         return true;
     }
     let Ok(bundle) = serde_json::from_slice::<KeyPackageBundle>(value) else {
@@ -1072,7 +1073,7 @@ pub(crate) fn conservative_retirement(
 ) -> anyhow::Result<Zeroizing<Vec<u8>>> {
     let kept: Vec<(Vec<u8>, Vec<u8>)> = original_storage
         .iter()
-        .filter(|(k, _)| !k.starts_with(b"KeyPackage"))
+        .filter(|(k, _)| !is_key_package_entry(k))
         .cloned()
         .collect();
     let retired = IdentityBundle {
@@ -1228,8 +1229,8 @@ pub fn process_welcome_with(
     #[cfg(feature = "did-webvh")]
     crate::mimi::didwebvh_rules::check_joined(&group).map_err(|why| anyhow::anyhow!(why))?;
 
-    // Export the post-join storage: the group secrets the caller persists to operate the group.
-    // The consumed KeyPackage is already absent here - OpenMLS deleted it during the join.
+    // Export the post-join storage. The consumed KeyPackage is already absent here - OpenMLS deleted it
+    // during the join - and the identity's other KeyPackages are still in it.
     let post_join_storage: Vec<(Vec<u8>, Vec<u8>)> = {
         let values = provider.storage().values.read().unwrap();
         values.clone().into_iter().collect()
@@ -1242,7 +1243,7 @@ pub fn process_welcome_with(
 
     let state = GroupState {
         group_id: group.group_id().to_vec(),
-        storage_map: post_join_storage,
+        storage_map: group_entries(post_join_storage),
     };
 
     let state_bytes = crate::mls::zeroizing_json(&state)?;
@@ -1322,7 +1323,7 @@ pub fn mls_process_commit(
 
     let new_storage_map = {
         let values = provider.storage().values.read().unwrap();
-        values.clone().into_iter().collect()
+        group_entries(values.clone())
     };
     let new_state = GroupState {
         group_id: mem::take(&mut state.group_id),

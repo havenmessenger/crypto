@@ -41,6 +41,7 @@ use sha2::{Digest, Sha256};
 use tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::mls::group_entries::group_entries;
 use crate::mls::groups::IndexedMlsMember;
 use crate::mls::{GroupState, IdentityBundle, MlsSigner};
 
@@ -353,7 +354,7 @@ impl PendingCommit {
                         "merged state does not match the staged successor",
                     ));
                 }
-                export_state(&provider, &self.group_id)
+                export_successor(&provider, &self.group_id)
             }
             Body::LegacyMerged {
                 successor,
@@ -1094,6 +1095,19 @@ fn export_state(
             .clone()
             .into_iter()
             .collect(),
+    };
+    wipe(provider);
+    encode_state(&state)
+}
+
+/// The state of the epoch a confirmed commit begins: the group's own entries (`group_entries`).
+fn export_successor(
+    provider: &OpenMlsRustCrypto,
+    group_id: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, PendingCommitError> {
+    let state = GroupState {
+        group_id: group_id.to_vec(),
+        storage_map: group_entries(provider.storage().values.read().unwrap().clone()),
     };
     wipe(provider);
     encode_state(&state)

@@ -1250,3 +1250,6 @@ fn app_components_resolves_as_the_rooms_hub_resolves_it() {
 
 #[path = "held_proposals_tests.rs"]
 mod held_proposals;
+
+#[path = "group_entries_tests.rs"]
+mod group_entries;

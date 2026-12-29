@@ -1323,14 +1323,9 @@ pub fn mimi_process_commit_app_data_summarized(
         .map_err(|e| anyhow::Error::new(crate::mls::CommitRefusal::merging(&e)))?;
     let new_state = GroupState {
         group_id: mem::take(&mut state.group_id),
-        storage_map: provider
-            .storage()
-            .values
-            .read()
-            .unwrap()
-            .clone()
-            .into_iter()
-            .collect(),
+        storage_map: crate::mls::group_entries::group_entries(
+            provider.storage().values.read().unwrap().clone(),
+        ),
     };
     Ok((
         crate::mls::zeroizing_json(&new_state)?.to_vec(),
