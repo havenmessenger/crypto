@@ -254,3 +254,18 @@ fn a_commit_says_which_component_it_removes() {
         (Some(2), false)
     );
 }
+
+/// The proposals the test helper makes are a member's own: taken where a client's would be, refused where it would be.
+#[test]
+fn the_test_helpers_proposals_are_judged_as_any_members() {
+    use crate::mimi::test_proposals::{member_proposes, Proposes};
+    let (alice, bob, _) = three_member_room();
+    let taken = |proposes: Proposes| {
+        let proposal = member_proposes(bob.state.clone(), bob.bundle.clone(), proposes).unwrap();
+        mimi_process_proposal_app_data(alice.state.clone(), alice.bundle.clone(), proposal).is_ok()
+    };
+    assert!(taken(Proposes::RemovalOf(1)), "his own leaf");
+    assert!(taken(Proposes::OwnRenewal));
+    assert!(taken(Proposes::ComponentUpdate(LIST, b"-bob".to_vec())));
+    assert!(!taken(Proposes::RemovalOf(0)), "Alice's leaf");
+}

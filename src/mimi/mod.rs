@@ -61,6 +61,8 @@ pub use didwebvh_rules::{heads_component, heads_update_versions};
 pub mod group_info;
 #[cfg(any(test, feature = "test-helpers"))]
 pub mod test_commits;
+#[cfg(any(test, feature = "test-helpers"))]
+pub mod test_proposals;
 pub mod view;
 
 use crate::mls::pending::{open_group, staged, OpenedGroup, PendingCommit, WelcomeForm};
