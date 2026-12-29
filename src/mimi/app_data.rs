@@ -1071,6 +1071,27 @@ pub fn mimi_process_proposal_app_data(
     bundle_bytes: Vec<u8>,
     proposal_bytes: Vec<u8>,
 ) -> anyhow::Result<Vec<u8>> {
+    mimi_process_proposal_app_data_vetting(
+        group_state_bytes,
+        bundle_bytes,
+        proposal_bytes,
+        &|_, _| false,
+    )
+}
+
+/// [`mimi_process_proposal_app_data`], where a Remove of another user's leaf is the caller's to vet: `may_remove`, given
+/// the leaf that proposes it and the leaf it names, says whether the room's policy lets the one remove the other
+/// (draft-ietf-mimi-room-policy §8.1.2, `canKick`). This library holds no room policy, so it takes none of them itself.
+///
+/// # Errors
+/// As [`mimi_process_proposal_app_data`], and when `may_remove` answers no. It is not asked about a leaf where nobody is:
+/// a Remove of one is refused.
+pub fn mimi_process_proposal_app_data_vetting(
+    group_state_bytes: Vec<u8>,
+    bundle_bytes: Vec<u8>,
+    proposal_bytes: Vec<u8>,
+    may_remove: &dyn Fn(u32, u32) -> bool,
+) -> anyhow::Result<Vec<u8>> {
     let group_state_bytes = Zeroizing::new(group_state_bytes);
     let _bundle_bytes = Zeroizing::new(bundle_bytes);
     let mut state: GroupState = serde_json::from_slice(&group_state_bytes)
@@ -1097,10 +1118,19 @@ pub fn mimi_process_proposal_app_data(
         anyhow::bail!("a room's proposals are taken only from its members");
     };
     match queued.proposal() {
-        Proposal::Remove(remove) => anyhow::ensure!(
-            remove.removed() == sender || is_same_user(&group, sender, remove.removed()),
-            "a member's Remove is taken only for its own user's leaves"
-        ),
+        Proposal::Remove(remove) => {
+            // Held, it would have every commit made from this group refused, whatever the caller lets go.
+            anyhow::ensure!(
+                group.member_at(remove.removed()).is_some(),
+                "a Remove names a leaf where nobody is"
+            );
+            anyhow::ensure!(
+                remove.removed() == sender
+                    || is_same_user(&group, sender, remove.removed())
+                    || may_remove(sender.u32(), remove.removed().u32()),
+                "a member's Remove is taken only for its own user's leaves"
+            );
+        }
         Proposal::Update(update) => anyhow::ensure!(
             crate::mls::leaf_succession::is_successor(
                 &group,

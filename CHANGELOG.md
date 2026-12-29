@@ -18,6 +18,9 @@ anything else. There is no API-stability guarantee before 1.0 (see the README).
   AES-128-GCM with a key of its own, and a SHA-256 over the bytes as stored, which is checked before the file is opened.
   A part sealed under another algorithm, or not sealed, is refused by name. The algorithm is chosen in `suite_policy`.
   No existing function or format changes.
+- `mimi_process_proposal_app_data_vetting` takes a Remove of another user's leaf where the caller says that the room lets
+  its proposer remove it (`canKick`), and never of a leaf where nobody is. `mimi_process_proposal_app_data` refuses every
+  such Remove, as before.
 - Under `test-helpers`, `mimi::test_proposals` makes a member's proposal: the removal of any leaf, the renewal of its own,
   or an update of a component. A consumer can test what it does with one that no client of its own sends.
 - With `did-webvh`, `mimi_commit_renewing_own_leaf` makes a Commit in which a member's device renews its own leaf to the

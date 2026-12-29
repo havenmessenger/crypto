@@ -269,3 +269,54 @@ fn the_test_helpers_proposals_are_judged_as_any_members() {
     assert!(taken(Proposes::ComponentUpdate(LIST, b"-bob".to_vec())));
     assert!(!taken(Proposes::RemovalOf(0)), "Alice's leaf");
 }
+
+/// Carol proposes to remove Bob's leaf. It is taken where the caller's room lets her, and by nobody else's word.
+///
+/// Revert check: take it without asking (PLANT-REMOVE-NOT-VETTED); ask about the wrong one of the two
+/// (PLANT-REMOVE-VETTED-THE-WRONG-WAY).
+#[test]
+fn a_remove_of_another_users_leaf_is_the_callers_to_vet() {
+    use crate::mimi::test_proposals::{member_proposes, Proposes};
+    let (alice, _bob, carol) = three_member_room();
+    let removal = member_proposes(carol.state, carol.bundle, Proposes::RemovalOf(1)).unwrap();
+    let process = |may_remove: &dyn Fn(u32, u32) -> bool| {
+        mimi_process_proposal_app_data_vetting(
+            alice.state.clone(),
+            alice.bundle.clone(),
+            removal.clone(),
+            may_remove,
+        )
+    };
+    assert!(process(&|_, _| false).is_err(), "PLANT-REMOVE-NOT-VETTED");
+    process(&|proposer, removed| (proposer, removed) == (2, 1))
+        .expect("PLANT-REMOVE-VETTED-THE-WRONG-WAY: Carol, of Bob's leaf");
+}
+
+/// Nobody sits at leaf 3 of a room of three, and leaf 9 lies outside its tree. No commit could be made with such a Remove
+/// held, so it is refused before the caller is asked.
+///
+/// Revert check: take the caller's word for it (PLANT-REMOVE-OF-NOBODY-HELD).
+#[test]
+fn a_remove_of_a_leaf_where_nobody_is_is_refused_whatever_the_caller_says() {
+    use crate::mimi::test_proposals::{member_proposes, Proposes};
+    let (alice, _bob, carol) = three_member_room();
+    for leaf in [3, 9] {
+        let removal = member_proposes(
+            carol.state.clone(),
+            carol.bundle.clone(),
+            Proposes::RemovalOf(leaf),
+        )
+        .unwrap();
+        let refused = mimi_process_proposal_app_data_vetting(
+            alice.state.clone(),
+            alice.bundle.clone(),
+            removal,
+            &|_, _| true,
+        )
+        .expect_err("PLANT-REMOVE-OF-NOBODY-HELD");
+        assert!(
+            refused.to_string().contains("a leaf where nobody is"),
+            "PLANT-REMOVE-OF-NOBODY-HELD: {refused}"
+        );
+    }
+}
