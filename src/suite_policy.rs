@@ -309,3 +309,54 @@ pub fn sealed_parts_suite_from_id(id: u16) -> anyhow::Result<SealedPartsSuite> {
         .find(|suite| suite.id() == id)
         .ok_or_else(|| anyhow::anyhow!("sealed-parts suite {id} is not one this build can open"))
 }
+
+/// An algorithm a file is sealed under as an external part of MIMI content (draft-ietf-mimi-content §4.5). The part names
+/// it by its number in the IANA AEAD Algorithms registry, so what a number means is not this crate's to choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalPartSuite {
+    /// `AEAD_AES_128_GCM` (RFC 5116 §5.1), which the draft makes every client implement.
+    Aes128Gcm,
+}
+
+impl ExternalPartSuite {
+    /// Every algorithm this build can open.
+    pub const ALL: [Self; 1] = [Self::Aes128Gcm];
+
+    /// Its number in the IANA AEAD Algorithms registry.
+    #[must_use]
+    pub const fn iana(self) -> u16 {
+        match self {
+            Self::Aes128Gcm => 1,
+        }
+    }
+
+    /// Bytes in its key.
+    #[must_use]
+    pub const fn key_len(self) -> usize {
+        match self {
+            Self::Aes128Gcm => 16,
+        }
+    }
+
+    /// Bytes in its nonce.
+    #[must_use]
+    pub const fn nonce_len(self) -> usize {
+        match self {
+            Self::Aes128Gcm => 12,
+        }
+    }
+}
+
+/// The algorithm a new external part is sealed under: the one every other provider's client can open.
+#[must_use]
+pub const fn external_part_suite() -> ExternalPartSuite {
+    ExternalPartSuite::Aes128Gcm
+}
+
+/// The algorithm a part names by `number`, when this build can open it. None is ever guessed.
+#[must_use]
+pub fn external_part_suite_from_iana(number: u16) -> Option<ExternalPartSuite> {
+    ExternalPartSuite::ALL
+        .into_iter()
+        .find(|suite| suite.iana() == number)
+}
